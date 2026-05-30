@@ -8,14 +8,11 @@ import pty
 import random
 import re
 import shutil
-import smtplib
 import subprocess
 import threading
 import time
-import urllib.request
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from email.mime.text import MIMEText
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
@@ -175,39 +172,16 @@ def _record_disk_usage():
 
 # --- Notifications ---
 def _send_notification(subject: str, body: str):
-    """Send failure notification via email and/or webhook. Never raises."""
-    cfg = _load_config().get("notifications", {})
-    # Email
-    email = cfg.get("email", {})
-    if email.get("enabled") and email.get("smtp_host") and email.get("to_addr"):
-        try:
-            msg = MIMEText(body)
-            msg["Subject"] = subject
-            msg["From"] = email.get("from_addr") or email.get("smtp_user", "backup@localhost")
-            msg["To"] = email["to_addr"]
-            if email.get("use_tls", True):
-                server = smtplib.SMTP(email["smtp_host"], email.get("smtp_port", 587), timeout=15)
-                server.starttls()
-            else:
-                server = smtplib.SMTP(email["smtp_host"], email.get("smtp_port", 25), timeout=15)
-            if email.get("smtp_user"):
-                server.login(email["smtp_user"], email.get("smtp_pass", ""))
-            server.send_message(msg)
-            server.quit()
-        except Exception:
-            pass
-    # Webhook
-    webhook = cfg.get("webhook", {})
-    if webhook.get("enabled") and webhook.get("url"):
-        try:
-            data = json.dumps({"subject": subject, "body": body, "timestamp": datetime.now().isoformat()}).encode()
-            req = urllib.request.Request(
-                webhook["url"], data=data,
-                headers={"Content-Type": "application/json"},
-            )
-            urllib.request.urlopen(req, timeout=10)
-        except Exception:
-            pass
+    """Send failure notification via email and/or webhook. Never raises.
+
+    Delegates to the shared notify module (also used by backup.sh) so the
+    email/webhook logic lives in exactly one place.
+    """
+    try:
+        from notify import send_notification as _send
+        _send(_load_config().get("notifications", {}), subject, body)
+    except Exception:
+        pass
 
 # --- Source size estimation ---
 def _get_source_size() -> int:
@@ -219,8 +193,12 @@ def _get_source_size() -> int:
         if entry.is_dir() and SNAPSHOT_PATTERN.match(entry.name):
             cached = _size_cache.get(entry.name)
             if cached:
-                _source_size_estimate = cached
-                return cached
+                # _size_cache stores (unique_bytes, total_bytes) tuples; the
+                # total apparent size of any snapshot ~= full source size.
+                val = cached[1] if isinstance(cached, tuple) else cached
+                if val:
+                    _source_size_estimate = val
+                    return val
     try:
         usage = shutil.disk_usage(str(BACKUP_SRC))
         _source_size_estimate = usage.used
@@ -821,6 +799,13 @@ def list_snapshots():
 @app.delete("/api/snapshots/{name}")
 def delete_snapshot(name: str):
     path = _validate_snapshot(name)
+    # Don't delete while a job is running — a backup hard-links against the
+    # `latest` target, and removing it (or its source) mid-run corrupts the
+    # in-progress snapshot.
+    if _current_job and _current_job.process.poll() is None:
+        raise HTTPException(409, "Cannot delete a snapshot while a backup/restore is running")
+    if _detect_external_rsync():
+        raise HTTPException(409, "Cannot delete a snapshot while an external backup is running")
     pinned = set(_load_config().get("pinned_snapshots", []))
     if name in pinned:
         raise HTTPException(403, "Cannot delete a pinned snapshot. Unpin it first.")
@@ -1142,9 +1127,12 @@ def start_restore(name: str, req: RestoreRequest):
     latest = BACKUP_DST / "latest"
     link_args = ["--link-dest", str(latest.resolve())] if latest.is_symlink() and latest.resolve().exists() else []
 
+    # Trailing slash so contents land directly in pre_path/ (matching the
+    # layout backup.sh produces). Without it rsync nests under pre_path/projects/,
+    # which breaks --link-dest dedup and corrupts any restore from this snapshot.
     result = subprocess.run(
         ["rsync", "-a", "--no-inc-recursive", *link_args,
-         str(BACKUP_SRC), str(pre_path)],
+         str(BACKUP_SRC) + "/", str(pre_path)],
         capture_output=True, text=True, timeout=600
     )
     if result.returncode not in (0, 24):  # 24 = vanished files, acceptable

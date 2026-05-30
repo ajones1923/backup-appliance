@@ -29,8 +29,8 @@ This backup system creates incremental snapshots of `/home/adam/projects/` to an
 - Incremental backups via hard-link deduplication
 - Web dashboard at `http://<dgx-ip>:8580`
 - Real-time progress monitoring with speed/throughput charts
-- Automatic backups every 2 hours
-- 30-day retention with auto-cleanup
+- Scheduled backups (configurable from the dashboard; default: daily at 2 AM)
+- 30-day retention with auto-cleanup (simple or tiered)
 - Per-snapshot change maps showing added/modified/deleted files
 - One-click restore to any snapshot
 
@@ -94,9 +94,9 @@ df -h /mnt/external/dgx1-backup
 ### Step 1: Create the Backup Script
 
 ```bash
-# The backup script should be at /home/adam/backup.sh
+# The backup script should be at /home/adam/projects/backup-appliance/backup.sh
 # Make it executable
-chmod +x /home/adam/backup.sh
+chmod +x /home/adam/projects/backup-appliance/backup.sh
 ```
 
 The backup script performs the following operations:
@@ -111,8 +111,8 @@ The backup script performs the following operations:
 
 ```bash
 # Create the portal directory
-mkdir -p /home/adam/backup-portal
-cd /home/adam/backup-portal
+mkdir -p /home/adam/projects/backup-appliance
+cd /home/adam/projects/backup-appliance
 
 # Create a Python virtual environment
 python3 -m venv venv
@@ -131,7 +131,7 @@ uvicorn[standard]>=0.32.0
 ### Step 3: Test the Portal
 
 ```bash
-cd /home/adam/backup-portal
+cd /home/adam/projects/backup-appliance
 source venv/bin/activate
 python3 app.py
 ```
@@ -177,7 +177,7 @@ crontab -e
 Add the following line for backups every 2 hours:
 
 ```
-0 */2 * * * /home/adam/backup.sh >> /mnt/external/dgx1-backup/backup.log 2>&1
+0 */2 * * * /home/adam/projects/backup-appliance/backup.sh >> /mnt/external/dgx1-backup/backup.log 2>&1
 ```
 
 Verify:
@@ -193,7 +193,7 @@ crontab -l
 
 ### Backup Script Settings
 
-Edit `/home/adam/backup.sh` to change these values:
+Edit `/home/adam/projects/backup-appliance/backup.sh` to change these values:
 
 | Setting | Default | Description |
 |---------|---------|-------------|
@@ -203,12 +203,12 @@ Edit `/home/adam/backup.sh` to change these values:
 
 ### Portal Settings
 
-Edit `/home/adam/backup-portal/app.py` to change:
+Edit `/home/adam/projects/backup-appliance/app.py` to change:
 
 | Setting | Default | Description |
 |---------|---------|-------------|
 | `PORT` | `8580` | Web portal port number |
-| `BACKUP_SCRIPT` | `/home/adam/backup.sh` | Path to backup script |
+| `BACKUP_SCRIPT` | `/home/adam/projects/backup-appliance/backup.sh` | Path to backup script |
 
 ### Backup Frequency
 
@@ -253,7 +253,7 @@ journalctl --user -u backup-portal -f
 ### Option B: From the Command Line
 
 ```bash
-/home/adam/backup.sh
+/home/adam/projects/backup-appliance/backup.sh
 ```
 
 Monitor progress in the portal or check the log:
@@ -283,14 +283,17 @@ tail -f /mnt/external/dgx1-backup/backup.log
 
 ## 6. Scheduled Backups
 
-Backups run automatically every 2 hours via cron. The schedule is:
+Backups run on a cron schedule managed from the dashboard (Settings → Schedule),
+which writes a single `# backup-portal-scheduler` line to your crontab. The
+shipped default is **daily at 2 AM**:
 
 ```
-00:00, 02:00, 04:00, 06:00, 08:00, 10:00,
-12:00, 14:00, 16:00, 18:00, 20:00, 22:00
+0 2 * * * /home/adam/projects/backup-appliance/backup.sh >> /mnt/external/dgx1-backup/backup.log 2>&1 # backup-portal-scheduler
 ```
 
-That is 12 snapshots per day, 360 per month. With 30-day retention and hard-link deduplication, storage usage grows only by the amount of actual data changes.
+You can switch to every-2h/4h/6h/12h, weekly, or a custom cron expression from
+the dashboard without editing crontab by hand. With hard-link deduplication,
+storage usage grows only by the amount of actual data changes between runs.
 
 ### Verify Cron is Working
 
@@ -552,20 +555,24 @@ crontab -l | grep backup
 grep backup /var/log/syslog | tail -10
 
 # Test the script manually
-/home/adam/backup.sh
+/home/adam/projects/backup-appliance/backup.sh
 ```
 
 ---
 
 ## 12. File Reference
 
+All portal files live in `/home/adam/projects/backup-appliance/`:
+
 | File | Purpose |
 |------|---------|
-| `/home/adam/backup.sh` | Main backup script (rsync + change tracking) |
-| `/home/adam/backup-portal/app.py` | Web portal backend (FastAPI) |
-| `/home/adam/backup-portal/index.html` | Web portal frontend (HTML/CSS/JS) |
-| `/home/adam/backup-portal/requirements.txt` | Python dependencies |
-| `/home/adam/backup-portal/venv/` | Python virtual environment |
+| `/home/adam/projects/backup-appliance/backup.sh` | Main backup script (rsync + change tracking + retention) |
+| `/home/adam/projects/backup-appliance/app.py` | Web portal backend (FastAPI) |
+| `/home/adam/projects/backup-appliance/index.html` | Web portal frontend (HTML/CSS/JS) |
+| `/home/adam/projects/backup-appliance/notify.py` | Shared email/webhook notification helper |
+| `/home/adam/projects/backup-appliance/config.json` | Portal config (schedule, excludes, retention, notifications) |
+| `/home/adam/projects/backup-appliance/requirements.txt` | Python dependencies |
+| `/home/adam/projects/backup-appliance/venv/` | Python virtual environment |
 | `~/.config/systemd/user/backup-portal.service` | Systemd service definition |
 | `/mnt/external/dgx1-backup/` | Backup destination (external drive) |
 | `/mnt/external/dgx1-backup/backup.log` | Backup operation log |

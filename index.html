@@ -533,6 +533,15 @@ async function api(path, opts = {}) {
   return res.json();
 }
 
+// Escape text before injecting into innerHTML. Backed-up file paths and names
+// are attacker-controllable (anything inside the repos being backed up), so
+// every such string must pass through here.
+function escapeHtml(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, c => (
+    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
+  ));
+}
+
 function formatElapsed(seconds) {
   const h = Math.floor(seconds / 3600);
   const m = Math.floor((seconds % 3600) / 60);
@@ -919,7 +928,7 @@ async function loadSnapshots() {
       }
       actions += `<button class="btn-danger btn-sm" onclick="promptDelete('${s.name}')">Delete</button>`;
 
-      const noteVal = (s.note || '').replace(/"/g, '&quot;');
+      const noteVal = escapeHtml(s.note || '');
       html += `<tr>
         <td>${s.name}${badges}</td>
         <td>${formatDate(s.date)}</td>
@@ -1549,7 +1558,7 @@ async function searchFiles() {
     html += '<div style="max-height:250px;overflow-y:auto;font-size:12px;font-family:monospace;background:var(--bg);border-radius:4px;padding:8px;margin-bottom:12px">';
     for (const r of data.results) {
       const color = r.change_type === 'added' ? 'var(--success)' : r.change_type === 'deleted' ? 'var(--danger)' : 'var(--primary)';
-      html += '<div style="padding:2px 0"><span style="color:' + color + ';font-weight:600">' + r.change_type[0].toUpperCase() + '</span> <span style="color:var(--text-muted)">' + r.snapshot + '</span> ' + r.path + '</div>';
+      html += '<div style="padding:2px 0"><span style="color:' + color + ';font-weight:600">' + r.change_type[0].toUpperCase() + '</span> <span style="color:var(--text-muted)">' + escapeHtml(r.snapshot) + '</span> ' + escapeHtml(r.path) + '</div>';
     }
     html += '</div>';
     el.innerHTML = html;
@@ -2413,12 +2422,12 @@ async function loadBrowserPath(path) {
   try {
     const data = await api(`/api/snapshots/${browserSnap}/browse?path=${encodeURIComponent(path)}`);
     let html = '<div class="browser-breadcrumb">';
-    html += `<a onclick="loadBrowserPath('')">root</a>`;
+    html += `<a data-nav="">root</a>`;
     if (path) {
       const parts = path.split('/');
       for (let i = 0; i < parts.length; i++) {
         const partial = parts.slice(0, i + 1).join('/');
-        html += ` / <a onclick="loadBrowserPath('${partial}')">${parts[i]}</a>`;
+        html += ` / <a data-nav="${escapeHtml(partial)}">${escapeHtml(parts[i])}</a>`;
       }
     }
     html += '</div>';
@@ -2431,12 +2440,13 @@ async function loadBrowserPath(path) {
       const fullPath = path ? `${path}/${entry.name}` : entry.name;
       const checked = browserSelected.has(fullPath) ? 'checked' : '';
       const icon = entry.type === 'dir' ? '&#128193;' : '&#128196;';
-      const clickAction = entry.type === 'dir' ? `loadBrowserPath('${fullPath}')` : '';
+      const isDir = entry.type === 'dir';
+      const fp = escapeHtml(fullPath);
       html += `<div class="browser-item">
-        <input type="checkbox" ${checked} onchange="toggleBrowserSelect('${fullPath}', this.checked)">
+        <input type="checkbox" ${checked} data-select="${fp}">
         <span class="browser-icon">${icon}</span>
-        <span class="browser-name" ${clickAction ? `onclick="${clickAction}" style="cursor:pointer;color:var(--primary)"` : ''}>${entry.name}</span>
-        <span class="browser-size">${entry.size_human || ''}</span>
+        <span class="browser-name" ${isDir ? `data-nav="${fp}" style="cursor:pointer;color:var(--primary)"` : ''}>${escapeHtml(entry.name)}</span>
+        <span class="browser-size">${escapeHtml(entry.size_human || '')}</span>
       </div>`;
     }
     if (data.entries.length === 0) {
@@ -2448,9 +2458,15 @@ async function loadBrowserPath(path) {
       html += `<div style="margin-top:8px;font-size:12px;color:var(--text-muted)">${browserSelected.size} item(s) selected</div>`;
     }
 
-    document.getElementById('modal-body').innerHTML = html;
+    const body = document.getElementById('modal-body');
+    body.innerHTML = html;
+    // Delegate handlers off data-* attributes so paths never enter inline JS.
+    body.querySelectorAll('[data-nav]').forEach(el =>
+      el.addEventListener('click', () => loadBrowserPath(el.getAttribute('data-nav'))));
+    body.querySelectorAll('[data-select]').forEach(el =>
+      el.addEventListener('change', () => toggleBrowserSelect(el.getAttribute('data-select'), el.checked)));
   } catch (e) {
-    document.getElementById('modal-body').innerHTML = `<div style="color:#ef4444">${e.message}</div>`;
+    document.getElementById('modal-body').innerHTML = `<div style="color:#ef4444">${escapeHtml(e.message)}</div>`;
   }
 }
 

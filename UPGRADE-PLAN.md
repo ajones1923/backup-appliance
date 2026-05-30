@@ -1,5 +1,12 @@
 # Backup Portal v2: Bug Fixes + Feature Additions
 
+> **Status: COMPLETED / HISTORICAL.** Everything in this document has been
+> implemented and shipped — the two bug fixes are live in `app.py` (search for
+> the `BUG FIX 1` / `BUG FIX 2` comments) and all features are present. The
+> line numbers and `/home/adam/backup-portal/` paths below are from the original
+> planning snapshot and no longer match the current tree (everything now lives
+> in `/home/adam/projects/backup-appliance/`). Kept for design rationale only.
+
 ## Overview
 Detailed implementation reference for upgrading the DGX Spark Backup Portal with 2 bug fixes and 10 new features.
 

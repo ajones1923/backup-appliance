@@ -169,105 +169,76 @@ else
     rmdir "$SNAPSHOT" 2>/dev/null
 fi
 
-# Read pinned snapshots and retention config
-PINNED_ARGS=()
-RETENTION_MODE="simple"
-if [ -f "$EXCLUDE_FILE" ]; then
-    while IFS= read -r snap; do
-        [ -n "$snap" ] && PINNED_ARGS+=(-not -name "$snap")
-    done < <(python3 -c "
-import json, sys
-try:
-    cfg = json.load(open(sys.argv[1]))
-    for s in cfg.get('pinned_snapshots', []):
-        print(s)
-except: pass
-" "$EXCLUDE_FILE" 2>/dev/null)
-    # Read retention settings
-    eval "$(python3 -c "
-import json, sys
-try:
-    cfg = json.load(open(sys.argv[1]))
-    ret = cfg.get('retention', {})
-    print(f'RETENTION_MODE={ret.get(\"mode\", \"simple\")}')
-    print(f'RETENTION_DAYS={ret.get(\"keep_days\", 30)}')
-except: pass
-" "$EXCLUDE_FILE" 2>/dev/null)"
-fi
-
-# Apply retention policy
-if [ "$RETENTION_MODE" = "tiered" ]; then
-    python3 -c "
-import json, sys, os, re, shutil
+# Apply retention policy.
+# Pruning is keyed off each snapshot's NAME date (not directory mtime, which
+# rsync/retention churn keeps bumping). Before removing a tree we force it
+# writable: rsync -a preserves read-only source modes, and read-only dirs were
+# previously blocking deletion (causing snapshots to accumulate forever).
+python3 -c "
+import json, sys, os, re, shutil, stat
 from datetime import datetime
 from pathlib import Path
 
 dst, cfg_file = sys.argv[1], sys.argv[2]
 try:
     cfg = json.load(open(cfg_file))
-except: cfg = {}
+except Exception:
+    cfg = {}
 pinned = set(cfg.get('pinned_snapshots', []))
-t = cfg.get('retention', {}).get('tiered', {})
-all_d = t.get('all_days', 7)
-weekly_d = t.get('weekly_days', 30)
-monthly_d = t.get('monthly_days', 365)
+ret = cfg.get('retention', {})
+mode = ret.get('mode', 'simple')
+keep_days = int(ret.get('keep_days', 30))
+t = ret.get('tiered', {})
+all_d = int(t.get('all_days', 7))
+weekly_d = int(t.get('weekly_days', 30))
+monthly_d = int(t.get('monthly_days', 365))
 pat = re.compile(r'^(pre-restore-)?\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}$')
 now = datetime.now()
+
+def force_rm(path):
+    # Make the whole tree writable so rmtree can remove read-only entries.
+    for root, dirs, files in os.walk(path):
+        for name in [root] + [os.path.join(root, d) for d in dirs]:
+            try:
+                os.chmod(name, os.stat(name).st_mode | stat.S_IWUSR | stat.S_IXUSR)
+            except OSError:
+                pass
+    def onerror(func, p, exc):
+        try:
+            os.chmod(p, stat.S_IRWXU)
+            func(p)
+        except OSError:
+            pass
+    shutil.rmtree(str(path), onerror=onerror)
+
 for d in sorted(Path(dst).iterdir()):
     if not d.is_dir() or not pat.match(d.name): continue
     if d.name in pinned: continue
     name = d.name.replace('pre-restore-', '')
-    try: dt = datetime.strptime(name, '%Y-%m-%d_%H-%M-%S')
-    except: continue
+    try:
+        dt = datetime.strptime(name, '%Y-%m-%d_%H-%M-%S')
+    except ValueError:
+        continue
     age = (now - dt).days
-    if age <= all_d: continue
-    if age <= weekly_d:
-        if dt.weekday() == 6: continue  # keep Sundays
-    elif age <= monthly_d:
-        if dt.day == 1: continue  # keep 1st of month
+    if mode == 'tiered':
+        if age <= all_d: continue
+        if age <= weekly_d:
+            if dt.weekday() == 6: continue   # keep Sundays
+        elif age <= monthly_d:
+            if dt.day == 1: continue         # keep 1st of month
+        # older than monthly -> delete
     else:
-        pass  # older than monthly — delete
-    shutil.rmtree(str(d))
+        if age <= keep_days: continue
+    force_rm(d)
 " "$BACKUP_DST" "$EXCLUDE_FILE" 2>/dev/null
-else
-    find "$BACKUP_DST" -maxdepth 1 -type d -name "20*" -mtime +"$RETENTION_DAYS" "${PINNED_ARGS[@]}" -exec rm -rf {} +
-fi
 
 if [ "$RSYNC_EXIT" -eq 0 ]; then
     echo "$(date): Backup completed -> $SNAPSHOT" >> "$LOG"
 else
     echo "$(date): Backup finished with warnings (exit $RSYNC_EXIT) -> $SNAPSHOT" >> "$LOG"
-    # Send failure notification (for cron-triggered backups)
-    python3 -c "
-import json, sys, smtplib, urllib.request
-from email.mime.text import MIMEText
-from datetime import datetime
-try:
-    cfg = json.load(open(sys.argv[1]))
-    notif = cfg.get('notifications', {})
-    subj = 'Backup Failed'
-    body = f'Backup exited with code {sys.argv[2]}.'
-    email = notif.get('email', {})
-    if email.get('enabled') and email.get('smtp_host') and email.get('to_addr'):
-        msg = MIMEText(body)
-        msg['Subject'] = subj
-        msg['From'] = email.get('from_addr') or email.get('smtp_user', 'backup@localhost')
-        msg['To'] = email['to_addr']
-        if email.get('use_tls', True):
-            s = smtplib.SMTP(email['smtp_host'], email.get('smtp_port', 587), timeout=15)
-            s.starttls()
-        else:
-            s = smtplib.SMTP(email['smtp_host'], email.get('smtp_port', 25), timeout=15)
-        if email.get('smtp_user'): s.login(email['smtp_user'], email.get('smtp_pass', ''))
-        s.send_message(msg)
-        s.quit()
-    wh = notif.get('webhook', {})
-    if wh.get('enabled') and wh.get('url'):
-        data = json.dumps({'subject': subj, 'body': body, 'timestamp': datetime.now().isoformat()}).encode()
-        req = urllib.request.Request(wh['url'], data=data, headers={'Content-Type': 'application/json'})
-        urllib.request.urlopen(req, timeout=10)
-except: pass
-" "$EXCLUDE_FILE" "$RSYNC_EXIT" 2>/dev/null
+    # Send failure notification via the shared helper (same logic as the portal).
+    python3 "$SCRIPT_DIR/notify.py" "$EXCLUDE_FILE" "Backup Failed" \
+        "Backup exited with code $RSYNC_EXIT." 2>/dev/null
 fi
 
 exit "$RSYNC_EXIT"
