@@ -221,6 +221,36 @@ Edit the cron schedule (`crontab -e`):
 | Daily at 2 AM | `0 2 * * *` |
 | Every 6 hours | `0 */6 * * *` |
 
+### Exclude Patterns
+
+Paths can be excluded from backups via the dashboard (Settings → Excludes) or by
+editing the `excludes` list in `config.json`. Patterns are passed to rsync's
+`--exclude` and are relative to the source root (`/home/adam/projects/`); a
+leading `/` anchors a pattern to that root.
+
+**Excluded by default:** the live Docker-volume directories under
+`marketing-assistant/data/`. These belong to running containers (PostgreSQL,
+Milvus, Redis, Grafana, Prometheus), are owned by container users and
+unreadable by `adam` (which otherwise causes rsync to exit 23), and would be
+torn/inconsistent if file-copied while the stack is running. Their data is
+instead protected logically via `data/backups/` (`pg_dump` output), which **is**
+backed up.
+
+```json
+"excludes": [
+  "/marketing-assistant/data/pgdata",
+  "/marketing-assistant/data/milvus",
+  "/marketing-assistant/data/etcd",
+  "/marketing-assistant/data/redis",
+  "/marketing-assistant/data/grafana",
+  "/marketing-assistant/data/prometheus"
+]
+```
+
+Everything else under `data/` (notably `artifacts/`, ~232 GB) is still backed
+up. `config.json` is git-ignored (it also holds notification credentials), so
+these settings live only on the appliance — this guide is their record.
+
 ### Service Management
 
 ```bash
