@@ -90,6 +90,33 @@ else
     find "$SNAPSHOT" -type f | sed "s|$SNAPSHOT/||" > "$SNAPSHOT/.changes.txt"
 fi
 
+# ---------------------------------------------------------------------------
+# Extra sources outside /home/adam/projects (added 2026-08-22).
+#
+# BACKUP_SRC covers the projects tree only, so machine state that is small but
+# genuinely irreplaceable was being missed: the Claude memory directory (the
+# accumulated project knowledge), the crontab, and the systemd user units.
+# They land under _system/ inside the snapshot so they never collide with a project.
+# ---------------------------------------------------------------------------
+SYS_DEST="$SNAPSHOT/_system"
+mkdir -p "$SYS_DEST"
+for src in "/home/adam/.claude" "/home/adam/.config/systemd/user"; do
+    [ -e "$src" ] || continue
+    name=$(basename "$src")
+    rsync -a --exclude='**/shell-snapshots' --exclude='**/todos' \
+          "$src/" "$SYS_DEST/$name/" >/dev/null 2>&1 \
+      || echo "$(date): WARN - extra source failed: $src" >> "$LOG"
+done
+crontab -l > "$SYS_DEST/crontab.txt" 2>/dev/null || true
+
+# Prove the irreplaceable part actually landed, rather than assuming it did.
+MEM="$SYS_DEST/.claude/projects/-home-adam/memory"
+if [ -d "$MEM" ] && [ "$(ls -1 "$MEM"/*.md 2>/dev/null | wc -l)" -gt 0 ]; then
+    echo "$(date): _system captured ($(ls -1 "$MEM"/*.md | wc -l) memory files)" >> "$LOG"
+else
+    echo "$(date): ERROR - memory directory NOT captured in _system" >> "$LOG"
+fi
+
 # Generate change summary as JSON
 if [ -f "$SNAPSHOT/.changes.txt" ]; then
     python3 -c "

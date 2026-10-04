@@ -2,3 +2,6 @@ __pycache__/
 venv/
 *.pyc
 config.json
+
+# Timestamped local backups of edited files
+*.bak-*
