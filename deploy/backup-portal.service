@@ -1,0 +1,25 @@
+# systemd USER unit for the portal. install.sh fills in @APPDIR@ and copies it to
+# ~/.config/systemd/user/backup-portal.service.
+#
+# Network exposure: the portal has no login by default and can delete backups and
+# overwrite files. It listens on 127.0.0.1 only. Before changing that, read SECURITY.md:
+# set BACKUP_PORTAL_TOKEN, and BACKUP_PORTAL_HOST=0.0.0.0 only on a network you trust.
+
+[Unit]
+Description=Backup Appliance Portal
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=@APPDIR@
+ExecStart=@APPDIR@/venv/bin/python @APPDIR@/app.py
+Environment=PYTHONUNBUFFERED=1
+Environment=BACKUP_PORTAL_HOST=127.0.0.1
+Environment=BACKUP_PORTAL_PORT=8580
+# Environment=BACKUP_PORTAL_TOKEN=<long random string>
+# Environment=BACKUP_PORTAL_ALLOWED_HOSTS=spark.local,192.168.1.20
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

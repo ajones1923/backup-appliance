@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Nano Banana Pro infographics of the storage tier benchmark (exact numbers supplied in each prompt).
-Run with the service venv: /home/adam/projects/services/google/.venv/bin/python make_infographics.py [name ...]"""
+Needs an image-generation client (Gemini "Nano Banana"); optional. Run: python make_infographics.py [name ...]"""
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path

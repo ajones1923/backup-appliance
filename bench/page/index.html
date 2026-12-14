@@ -147,7 +147,7 @@
     <summary>How this was measured</summary>
     <ul>
       <li>Tool: fio 3.36 on the DGX Spark (Ubuntu, kernel 6.14, aarch64), libaio engine, direct I/O, so the 128 GB of unified memory never served a read from cache.</li>
-      <li>Each tier got a 16 GiB test file on its own filesystem (ext4): Platinum in /home/adam, Gold on the Micron X10, Silver on the Seagate. The files were deleted afterwards.</li>
+      <li>Each tier got a 16 GiB test file on its own filesystem (ext4): Platinum in the home folder, Gold on the Micron X10, Silver on the Seagate. The files were deleted afterwards.</li>
       <li>Every test ran 3 s of warm-up then 20 s measured. Five rounds, rotating through the tiers inside each round, so a burst of background activity could not land on one tier only. Figures are the mean of the five rounds; sequential reads on fresh data come from a second five-round run on newly written files.</li>
       <li>Before starting, the run waited until the internal drive moved under 20 MB/s and the external drives under 1 MB/s for 30 s. The two Marketing AI Factory backup containers were paused, and ext4's one-time background setup on the new drives was suspended, for the duration.</li>
       <li>Throughput is decimal: 1 MB/s = 1,000,000 bytes per second, 1 GB/s = 1,000 MB/s, as drive makers quote it.</li>

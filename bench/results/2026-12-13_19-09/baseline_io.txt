@@ -1,1 +1,0 @@
-platinum=0MB/s,55iops gold=0MB/s,0iops silver=0MB/s,0iops 

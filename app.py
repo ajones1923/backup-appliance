@@ -1,9 +1,15 @@
 #!/usr/bin/env python3
 """DGX Spark Backup Portal — simple backup/restore web UI."""
 
+import fcntl
+from contextlib import asynccontextmanager
 import hashlib
+import hmac
 import json
 import os
+import shlex
+import socket
+import stat as _stat
 import pty
 import random
 import re
@@ -19,19 +25,31 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel
 
+import retention
 import tiers
 
 # --- Configuration ---
-# The Silver tier (Seagate 8 TB HDD) holds snapshots of every source tier listed in
-# tiers.py (Platinum = /home/adam, Gold = Micron X10 SSD). BACKUP_DST / BACKUP_CONFIG
-# / BACKUP_SKIP_MOUNT_CHECK env overrides exist for tests only.
-HERE = Path(__file__).parent
-BACKUP_DST = Path(os.environ.get("BACKUP_DST", "/mnt/external/dgx1-backup"))
+# The backup drive (Silver) holds snapshots of every source tier listed in config.json
+# "sources" (defaults in tiers.py: Platinum = home folder, Gold = external SSD).
+# Settings come from config.json; BACKUP_CONFIG / BACKUP_DST / BACKUP_SKIP_MOUNT_CHECK
+# env overrides exist for tests. Network settings: see SECURITY.md.
+HERE = Path(__file__).resolve().parent
+CONFIG_FILE = Path(os.environ.get("BACKUP_CONFIG", str(HERE / "config.json")))
+def _read_config_file() -> dict:
+    try:
+        return json.loads(CONFIG_FILE.read_text())
+    except Exception:
+        return {}
+BACKUP_DST = Path(tiers.backup_dst(_read_config_file()))
+LOCK_FILE = BACKUP_DST / ".backup.lock"
 BACKUP_SCRIPT = HERE / "backup.sh"
 BACKUP_LOG = BACKUP_DST / "backup.log"
 SNAPSHOT_PATTERN = re.compile(r"^(pre-restore-)?\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}$")
-PORT = 8580
-CONFIG_FILE = Path(os.environ.get("BACKUP_CONFIG", str(HERE / "config.json")))
+PORT = int(os.environ.get("BACKUP_PORTAL_PORT", "8580"))
+HOST = os.environ.get("BACKUP_PORTAL_HOST", "127.0.0.1")
+# Optional shared secret. When set, every /api call needs it (cookie set by visiting
+# /?token=<secret> once, or an "Authorization: Bearer <secret>" header).
+PORTAL_TOKEN = os.environ.get("BACKUP_PORTAL_TOKEN", "")
 _SKIP_MOUNT_CHECK = os.environ.get("BACKUP_SKIP_MOUNT_CHECK") == "1"
 # rsync exit codes that still mean "the copy is good": 0 ok, 24 files vanished mid-copy
 _RSYNC_OK = (0, 24)
@@ -110,6 +128,7 @@ class RunningJob:
 _current_job: RunningJob | None = None
 _job_lock = threading.Lock()
 _size_cache: dict[str, int] = {}
+_size_inflight: set[str] = set()
 
 # External job tracking (for backups started outside the portal)
 @dataclass
@@ -249,11 +268,12 @@ def _detect_external_rsync() -> ExternalJob | None:
                     p = Path(token.rstrip("/"))
                     # <dst>/<snapshot>/ (legacy) or <dst>/<snapshot>/<tier>/ (tiered)
                     for snap_path in (p, p.parent):
-                        if (snap_path.parent == BACKUP_DST and SNAPSHOT_PATTERN.match(snap_path.name)
+                        snap_name = snap_path.name.removeprefix(tiers.INPROGRESS_PREFIX)
+                        if (snap_path.parent == BACKUP_DST and SNAPSHOT_PATTERN.match(snap_name)
                                 and snap_path.exists()):
                             return ExternalJob(
                                 pid=pid,
-                                snapshot_name=snap_path.name,
+                                snapshot_name=snap_name,
                                 snapshot_path=snap_path,
                                 detected_at=datetime.now(),
                                 source_size=_get_source_size(),
@@ -284,7 +304,6 @@ def _update_external_job():
             _external_job = None
             return
         current_size = _get_snapshot_size_fast(_external_job.snapshot_path)
-        now = time.time()
         elapsed = (datetime.now() - _external_job.detected_at).total_seconds()
         if _external_job.last_size > 0 and _external_job.size_history:
             last_t = _external_job.size_history[-1]["t"]
@@ -310,6 +329,53 @@ def _validate_snapshot(name: str) -> Path:
     if not path.exists() or not path.is_dir():
         raise HTTPException(404, "Snapshot not found")
     return path
+
+def _lock_busy() -> bool:
+    """True while backup.sh (or a portal restore) holds the backup drive's lock."""
+    try:
+        with open(LOCK_FILE, "a") as f:
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return True
+            fcntl.flock(f, fcntl.LOCK_UN)
+    except OSError:
+        return False
+    return False
+
+class _DriveLock:
+    """Hold the backup drive's lock for a short operation (delete, eject), or 409."""
+    def __enter__(self):
+        self.f = open(LOCK_FILE, "a")
+        try:
+            fcntl.flock(self.f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            self.f.close()
+            raise HTTPException(409, "A backup or restore is running; try again when it has finished")
+        return self
+    def __exit__(self, *exc):
+        fcntl.flock(self.f, fcntl.LOCK_UN)
+        self.f.close()
+
+def _complete_snapshots() -> list[Path]:
+    """Finished, date-named snapshots (not pre-restore), newest first."""
+    out = [e for e in BACKUP_DST.iterdir()
+           if e.is_dir() and not e.is_symlink() and e.name[:2] == "20"
+           and SNAPSHOT_PATTERN.match(e.name) and tiers.is_complete(e)]
+    return sorted(out, key=lambda e: e.name, reverse=True)
+
+def _repoint_latest():
+    """`latest` -> newest finished snapshot, as a RELATIVE link (works on any mount point)."""
+    latest = BACKUP_DST / "latest"
+    snaps = _complete_snapshots()
+    tmp = BACKUP_DST / ".latest.tmp"
+    if tmp.is_symlink() or tmp.exists():
+        tmp.unlink()
+    if snaps:
+        tmp.symlink_to(snaps[0].name)
+        os.replace(tmp, latest)
+    elif latest.is_symlink():
+        latest.unlink()
 
 def _human_size(nbytes: int) -> str:
     for unit in ("B", "KB", "MB", "GB", "TB"):
@@ -370,6 +436,9 @@ _PRESET_CRONS = {
     "every_6h": "0 */6 * * *",
     "every_12h": "0 */12 * * *",
 }
+# One cron field: digits, *, ranges, steps and lists only. No @macros, %, newlines or words,
+# so a schedule can never smuggle a command into the crontab.
+_CRON_FIELD_RE = re.compile(r"^[0-9*/,-]{1,40}$")
 _DOW_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
 
 def _parse_time_str(time_str: str | None) -> tuple[int, int]:
@@ -391,9 +460,10 @@ def _preset_to_cron(req: ScheduleRequest) -> str:
         if not req.cron_expression:
             raise HTTPException(400, "Custom preset requires cron_expression")
         parts = req.cron_expression.strip().split()
-        if len(parts) != 5:
-            raise HTTPException(400, "Cron expression must have 5 fields (min hour dom month dow)")
-        return req.cron_expression.strip()
+        if len(parts) != 5 or not all(_CRON_FIELD_RE.match(p) for p in parts):
+            raise HTTPException(400, "Cron expression must be 5 fields of digits, *, /, - and , "
+                                     "(min hour day-of-month month day-of-week), e.g. 0 2 * * *")
+        return " ".join(parts)
     if req.preset in _PRESET_CRONS:
         return _PRESET_CRONS[req.preset]
     if req.preset == "daily":
@@ -493,13 +563,9 @@ def _write_crontab(lines: list[str]):
 
 def _get_backup_cron_line(lines: list[str]) -> tuple[int | None, str | None]:
     """Find the backup-portal-managed cron line."""
-    # First look for our marker
+    # Only the line carrying our marker: never touch another tool's backup.sh job.
     for i, line in enumerate(lines):
-        if _CRON_MARKER in line:
-            return i, line
-    # Fall back to legacy detection (pre-scheduler backup.sh line)
-    for i, line in enumerate(lines):
-        if "backup.sh" in line and not line.strip().startswith("#"):
+        if line.rstrip().endswith(_CRON_MARKER):
             return i, line
     return None, None
 
@@ -636,7 +702,9 @@ def _compute_size(name: str, path: Path):
         # Store both: use unique as primary, total as secondary
         _size_cache[name] = (unique, total)
     except Exception:
-        pass
+        _size_cache[name] = None
+    finally:
+        _size_inflight.discard(name)
 
 # --- Backup verification ---
 def _verify_candidates(snapshot_path: Path) -> list[tuple[Path, Path, str]]:
@@ -659,6 +727,21 @@ def _verify_candidates(snapshot_path: Path) -> list[tuple[Path, Path, str]]:
                     out.append((full, src, str(full.relative_to(snapshot_path))))
     return out
 
+def _sha256(path: Path) -> str:
+    with open(path, "rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()   # streams; no whole-file read
+
+def _compare_file(snap_file: Path, src_file: Path) -> str:
+    """"pass", "changed_since" (the live file was modified after the backup, which is not
+    a backup fault), or a failure reason."""
+    try:
+        s, l = snap_file.stat(), src_file.stat()
+        if s.st_mtime_ns != l.st_mtime_ns or s.st_size != l.st_size:
+            return "changed_since"
+        return "pass" if _sha256(snap_file) == _sha256(src_file) else "checksum_mismatch"
+    except Exception as e:
+        return str(e)
+
 def _verify_snapshot(snapshot_path: Path, num_files: int = 20) -> dict:
     """Spot-check random files by comparing SHA-256 checksums."""
     all_files = _verify_candidates(snapshot_path)
@@ -670,17 +753,12 @@ def _verify_snapshot(snapshot_path: Path, num_files: int = 20) -> dict:
     passed, failed, errors = 0, 0, []
 
     for snap_file, src_file, rel in sample:
-        try:
-            snap_hash = hashlib.sha256(snap_file.read_bytes()).hexdigest()
-            src_hash = hashlib.sha256(src_file.read_bytes()).hexdigest()
-            if snap_hash == src_hash:
-                passed += 1
-            else:
-                failed += 1
-                errors.append({"file": rel, "reason": "checksum_mismatch"})
-        except Exception as e:
+        r = _compare_file(snap_file, src_file)
+        if r == "pass":
+            passed += 1
+        elif r != "changed_since":
             failed += 1
-            errors.append({"file": rel, "reason": str(e)})
+            errors.append({"file": rel, "reason": r})
 
     result = {
         "checked": len(sample), "passed": passed, "failed": failed,
@@ -907,27 +985,100 @@ def _steps_script(steps: list[tuple[str, list[str]]]) -> list[str]:
 def _ensure_idle():
     if _current_job and _current_job.process.poll() is None:
         raise HTTPException(409, f"A {_current_job.job_type} is already running")
-    if _detect_external_rsync():
-        raise HTTPException(409, "An external backup is running")
+    if _lock_busy() or _detect_external_rsync():
+        raise HTTPException(409, "A backup is running")
+
+def _locked(cmd: list[str]) -> list[str]:
+    """Run a job under the backup drive's lock, so cron's backup.sh (same lock) can never
+    start retention or a copy while a restore is reading from or writing to the drive."""
+    return ["flock", "-n", "-E", "75", str(LOCK_FILE), *cmd]
+
+def _own_state_excludes(tier_path: str) -> list[str]:
+    """Exclude the portal's own settings and state when restoring the tier that holds them."""
+    try:
+        rel = HERE.relative_to(Path(tier_path).resolve())
+    except ValueError:
+        return []
+    out = []
+    for f in ("config.json", ".insights_usage.json", ".insights_space.json",
+              ".copper_state.json", ".copper_status.json", "copper.log"):
+        out += ["--exclude", f"/{rel}/{f}"]
+    return out
 
 # --- App ---
-app = FastAPI(title="DGX Spark Backup Portal")
+@asynccontextmanager
+async def _lifespan(_app):
+    import insights as _insights
+    _insights.start()
+    yield
+
+app = FastAPI(title="Backup Appliance Portal")
+
+# --- Request guard (see SECURITY.md) ---
+def _allowed_hosts() -> set[str]:
+    """Host names this portal answers to. Blocks DNS rebinding: a web page on another
+    site cannot reach the portal under a name it controls. Extra names (a Tailscale or
+    DNS name) are ADDED with a comma list in BACKUP_PORTAL_ALLOWED_HOSTS; "*" disables the check."""
+    extra = {h.strip().lower() for h in os.environ.get("BACKUP_PORTAL_ALLOWED_HOSTS", "").split(",") if h.strip()}
+    if "*" in extra:
+        return {"*"}
+    hosts = {"localhost", "127.0.0.1", "::1", "testserver"} | extra
+    hn = socket.gethostname().lower()
+    hosts |= {hn, f"{hn}.local"}
+    try:
+        out = subprocess.run(["hostname", "-I"], capture_output=True, text=True, timeout=5).stdout
+        hosts |= {ip.lower() for ip in out.split()}
+    except Exception:
+        pass
+    return hosts
+
+_ALLOWED_HOSTS = _allowed_hosts()
+_SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
+
+def _request_token(request) -> str:
+    auth = request.headers.get("authorization", "")
+    if auth.lower().startswith("bearer "):
+        return auth[7:].strip()
+    return request.cookies.get("bp_token", "")
+
+@app.middleware("http")
+async def _guard(request, call_next):
+    host = request.headers.get("host", "").lower()
+    host = host[1:].split("]")[0] if host.startswith("[") else host.rsplit(":", 1)[0] if host.count(":") == 1 else host
+    if "*" not in _ALLOWED_HOSTS and host not in _ALLOWED_HOSTS:
+        return JSONResponse(status_code=403, content={
+            "detail": f"Host '{host}' is not allowed. Add it to BACKUP_PORTAL_ALLOWED_HOSTS."})
+    path = request.url.path
+    if PORTAL_TOKEN and path.startswith("/api/"):
+        if not hmac.compare_digest(_request_token(request), PORTAL_TOKEN):
+            return JSONResponse(status_code=401, content={
+                "detail": "Not signed in: open the portal once as /?token=<your token>"})
+    # CSRF: a page on another site can make a browser send a simple POST here, but it
+    # cannot add a custom header without a CORS preflight, which this portal never allows.
+    if request.method not in _SAFE_METHODS and request.headers.get("x-backup-portal") != "1":
+        return JSONResponse(status_code=403, content={
+            "detail": "Missing X-Backup-Portal: 1 header (cross-site request protection)"})
+    return await call_next(request)
+
+def _page(name: str, token: str | None):
+    resp = FileResponse(HERE / name, headers={"Cache-Control": "no-cache"})
+    if PORTAL_TOKEN and token and hmac.compare_digest(token, PORTAL_TOKEN):
+        resp.set_cookie("bp_token", token, httponly=True, samesite="strict", max_age=90 * 86400)
+    return resp
 
 @app.get("/")
-def serve_frontend():
-    return FileResponse(HERE / "index.html", headers={"Cache-Control": "no-cache"})
+def serve_frontend(token: str | None = None):
+    return _page("index.html", token)
 
 # --- Storage insights (live I/O, capacity history, space map, backup history) ---
 import insights  # noqa: E402
 app.include_router(insights.router)
 
-@app.on_event("startup")
-def _start_insights():
-    insights.start()
+app.router.lifespan_context = _lifespan    # start the Insights samplers with the app
 
 @app.get("/insights")
-def serve_insights():
-    return FileResponse(HERE / "insights.html", headers={"Cache-Control": "no-cache"})
+def serve_insights(token: str | None = None):
+    return _page("insights.html", token)
 
 @app.get("/api/health")
 def health():
@@ -938,6 +1089,8 @@ def health():
 def eject_drive():
     if not _drive_mounted():
         raise HTTPException(400, "Drive is not mounted")
+    if _lock_busy():
+        raise HTTPException(409, "Cannot eject while a backup or restore is running")
     # Block if a job is running
     if _current_job and _current_job.process.poll() is None:
         raise HTTPException(409, "Cannot eject while a backup/restore is running")
@@ -952,13 +1105,12 @@ def eject_drive():
             capture_output=True, text=True, timeout=30
         )
         if result.returncode != 0:
-            # Try lazy unmount as fallback
-            result = subprocess.run(
-                ["umount", "-l", str(BACKUP_DST)],
-                capture_output=True, text=True, timeout=30
-            )
-            if result.returncode != 0:
-                raise HTTPException(500, f"Failed to unmount: {result.stderr.strip()}")
+            # Never fall back to a lazy unmount: it reports success while writes are still
+            # pending, and unplugging then can corrupt the filesystem. Say what is busy.
+            holders = subprocess.run(["fuser", "-vm", str(BACKUP_DST)],
+                                     capture_output=True, text=True, timeout=10)
+            busy = " ".join((holders.stderr + holders.stdout).split())[:400]
+            raise HTTPException(409, f"Drive is busy, NOT ejected; do not unplug. {result.stderr.strip()} {busy}".strip())
         return {"ejected": True, "message": "Drive safely ejected. You can unplug it now."}
     except subprocess.TimeoutExpired:
         raise HTTPException(500, "Unmount timed out — drive may be busy")
@@ -1005,7 +1157,8 @@ def list_snapshots():
     for entry in sorted(BACKUP_DST.iterdir(), reverse=True):
         if entry.is_dir() and SNAPSHOT_PATTERN.match(entry.name):
             size = _size_cache.get(entry.name)
-            if size is None:
+            if size is None and entry.name not in _size_inflight:
+                _size_inflight.add(entry.name)
                 threading.Thread(
                     target=_compute_size, args=(entry.name, entry), daemon=True
                 ).start()
@@ -1065,6 +1218,7 @@ def list_snapshots():
                 "note": notes.get(entry.name, ""),
                 "verification": verification,
                 "pinned": entry.name in pinned_set,
+                "complete": tiers.is_complete(entry),
                 # tier folders in this snapshot; [] for a pre-tier (projects-only) snapshot
                 "tiers": [t["name"] for t in tiers.snapshot_tiers(entry) if t["name"]],
             })
@@ -1083,22 +1237,19 @@ def delete_snapshot(name: str):
     pinned = set(_load_config().get("pinned_snapshots", []))
     if name in pinned:
         raise HTTPException(403, "Cannot delete a pinned snapshot. Unpin it first.")
-    shutil.rmtree(path)
+    with _DriveLock():
+        # Hide it first (one rename), so a slow delete never leaves a half-deleted folder
+        # that looks like a snapshot; retention.force_rm copes with read-only directories.
+        doomed = BACKUP_DST / f"{tiers.INPROGRESS_PREFIX}deleting-{name}"
+        os.rename(path, doomed)
+        retention.force_rm(doomed)
+        _repoint_latest()
     _size_cache.pop(name, None)
     # Clean up notes
     notes = _load_notes()
     if name in notes:
         del notes[name]
         _save_notes(notes)
-    latest = BACKUP_DST / "latest"
-    if latest.is_symlink() and not latest.resolve().exists():
-        latest.unlink()
-        remaining = sorted(
-            [d for d in BACKUP_DST.iterdir() if d.is_dir() and SNAPSHOT_PATTERN.match(d.name)],
-            reverse=True,
-        )
-        if remaining:
-            latest.symlink_to(remaining[0])
     return {"deleted": name}
 
 # --- File search across snapshots ---
@@ -1196,16 +1347,25 @@ def set_retention(req: dict):
     retention = {**_DEFAULT_RETENTION, **cfg.get("retention", {})}
     if "min_free_pct" in req:
         retention["min_free_pct"] = max(0, min(50, int(req["min_free_pct"])))
+    def days(v, lo=1, hi=3650):
+        try:
+            v = int(v)
+        except (TypeError, ValueError):
+            raise HTTPException(400, f"Not a number of days: {v!r}")
+        if not lo <= v <= hi:
+            raise HTTPException(400, f"Days must be between {lo} and {hi} (0 would delete all history)")
+        return v
     if "mode" in req:
+        if req["mode"] not in ("simple", "tiered"):
+            raise HTTPException(400, "mode must be 'simple' or 'tiered'")
         retention["mode"] = req["mode"]
     if "keep_days" in req:
-        retention["keep_days"] = int(req["keep_days"])
+        retention["keep_days"] = days(req["keep_days"])
     if "tiered" in req and isinstance(req["tiered"], dict):
-        retention["tiered"] = {
-            "all_days": int(req["tiered"].get("all_days", 7)),
-            "weekly_days": int(req["tiered"].get("weekly_days", 30)),
-            "monthly_days": int(req["tiered"].get("monthly_days", 365)),
-        }
+        a = days(req["tiered"].get("all_days", 7))
+        w = days(req["tiered"].get("weekly_days", 30), lo=a)
+        m = days(req["tiered"].get("monthly_days", 365), lo=w)
+        retention["tiered"] = {"all_days": a, "weekly_days": w, "monthly_days": m}
     cfg["retention"] = retention
     _save_config(cfg)
     return retention
@@ -1252,8 +1412,12 @@ def set_notifications(req: dict):
     if "email" in req:
         existing_email = notif.get("email", {})
         new_email = req["email"]
-        # Don't overwrite password with mask
+        # "***" means "keep the stored password", but only for the same server and user:
+        # otherwise anyone who can reach the portal could send it to a server they control.
         if new_email.get("smtp_pass") == "***":
+            same = all(new_email.get(k) == existing_email.get(k) for k in ("smtp_host", "smtp_user", "smtp_port"))
+            if not same and existing_email.get("smtp_pass"):
+                raise HTTPException(400, "The mail server or user changed: enter the password again")
             new_email["smtp_pass"] = existing_email.get("smtp_pass", "")
         notif["email"] = new_email
     if "webhook" in req:
@@ -1280,6 +1444,12 @@ def get_offsite():
 
 @app.put("/api/config/offsite")
 def set_offsite(req: OffsiteConfig):
+    if not re.fullmatch(r"(?:[A-Za-z0-9._-]+@)?[A-Za-z0-9.-]+", req.host) or req.host.startswith("-"):
+        raise HTTPException(400, "host must look like user@hostname or hostname")
+    if not re.fullmatch(r"/[A-Za-z0-9._/ -]*", req.path) or ".." in req.path:
+        raise HTTPException(400, "path must be an absolute path without '..'")
+    if not 1 <= req.port <= 65535:
+        raise HTTPException(400, "port must be 1-65535")
     cfg = _load_config()
     cfg["offsite"] = req.model_dump()
     _save_config(cfg)
@@ -1379,7 +1549,7 @@ def start_backup():
     env = None
     if bwlimit:
         env = {**os.environ, "BWLIMIT": bwlimit}
-    job = _start_job("backup", ["/bin/bash", str(BACKUP_SCRIPT)], env=env)
+    job = _start_job("backup", ["/bin/bash", str(BACKUP_SCRIPT), str(BACKUP_DST)], env=env)
     return JSONResponse(
         status_code=202,
         content={"job_type": "backup", "started_at": job.started_at.isoformat()},
@@ -1398,6 +1568,9 @@ def start_restore(name: str, req: RestoreRequest):
     if not req.confirm:
         raise HTTPException(400, "Restore requires confirm=true")
     path = _validate_snapshot(name)
+    if not tiers.is_complete(path):
+        raise HTTPException(409, "This snapshot did not finish, so it cannot be restored as a whole. "
+                                 "Copy single files from it with Browse instead.")
     _ensure_idle()
     targets = _snapshot_tiers(path, req.tiers)
     if not targets:
@@ -1408,16 +1581,24 @@ def start_restore(name: str, req: RestoreRequest):
 
     pre_name = f"pre-restore-{datetime.now().strftime('%Y-%m-%d_%H-%M-%S')}"
     pre_path = BACKUP_DST / pre_name
-    pre_path.mkdir()
+    # Built under a hidden name and renamed only after every safety copy succeeded, so a
+    # failed or stopped safety copy never looks like a usable undo point.
+    pre_work = BACKUP_DST / f"{tiers.INPROGRESS_PREFIX}{pre_name}"
+    pre_work.mkdir()
     keys = [t["name"] or "projects" for t in targets]   # legacy snapshot -> "projects" folder
-    (pre_path / tiers.LAYOUT_FILE).write_text(json.dumps({
-        "layout": "tiered",
+    (pre_work / tiers.LAYOUT_FILE).write_text(json.dumps({
+        "layout": "tiered", "version": 2, "excludes": _excludes(),
         "tiers": {k: {"path": t["path"], "status": "ok", "exit": 0} for k, t in zip(keys, targets)},
     }, indent=2))
-    (pre_path / ".pre_restore_marker").write_text(json.dumps({
+    (pre_work / ".pre_restore_marker").write_text(json.dumps({
         "restoring_from": name, "tiers": keys, "created_at": datetime.now().isoformat()}))
 
-    excl = _exclude_args()
+    # The excludes in force when the snapshot was taken (not today's): a path excluded
+    # then must not be --deleted now. Plus the portal's own state, so restoring the tier
+    # that holds this app does not roll back its settings, pins and schedule.
+    excl = []
+    for p in tiers.snapshot_excludes(path, _load_config()):
+        excl += ["--exclude", p]
     steps = []
     for key, t in zip(keys, targets):
         link = ["--link-dest", str(t["dir"])]   # the snapshot being restored: most files match it
@@ -1425,13 +1606,20 @@ def start_restore(name: str, req: RestoreRequest):
         if prev and prev != t["dir"]:
             link += ["--link-dest", str(prev)]
         steps.append((f"Safety snapshot of {t['path']} -> {pre_name}/{key}/",
-                      ["rsync", "-a", "-x", "--info=progress2", "--no-inc-recursive",
-                       *link, *excl, f"{t['path']}/", f"{pre_path}/{key}/"]))
+                      ["rsync", "-a", "-H", "-x", "--info=progress2", "--no-inc-recursive",
+                       *link, *excl, f"{t['path']}/", f"{pre_work}/{key}/"]))
+    steps.append((f"Safety snapshot complete: {pre_name}",
+                  ["bash", "-c", 'date -Iseconds > "$1/.complete" && mv -T "$1" "$2"', "_",
+                   str(pre_work), str(pre_path)]))
     for t in targets:
-        steps.append((f"Restoring {t['path']} from {name}",
-                      ["rsync", "-a", "--delete", "--info=progress2", "--no-inc-recursive",
-                       *excl, f"{t['dir']}/", f"{t['path']}/"]))
-    job = _start_job("restore", _steps_script(steps), snapshot=name)
+        own = _own_state_excludes(t["path"])
+        # --delete only when that tier finished cleanly at backup time: from an
+        # "incomplete" tier it would delete live files the backup could not read.
+        delete = ["--delete"] if t.get("status", "ok") == "ok" else []
+        steps.append((f"Restoring {t['path']} from {name}" + ("" if delete else " (no deletions: tier was incomplete)"),
+                      ["rsync", "-a", "-H", "-x", *delete, "--info=progress2", "--no-inc-recursive",
+                       *excl, *own, f"{t['dir']}/", f"{t['path']}/"]))
+    job = _start_job("restore", _locked(_steps_script(steps)), snapshot=name)
     return JSONResponse(
         status_code=202,
         content={
@@ -1468,26 +1656,25 @@ def start_selective_restore(name: str, req: SelectiveRestoreRequest):
             raise HTTPException(409, f"Restore target {t['path']} is not available (drive unplugged?)")
         groups.setdefault(str(t["dir"]), (t, []))[1].append(inner)
 
+    import tempfile
+    stamp = datetime.now().strftime('%Y-%m-%d_%H-%M-%S')
     steps = []
     for t, inners in groups.values():
-        if "" in inners:            # the whole tier folder was selected
-            filt = []
-        else:
-            filt, seen = [], set()
-            for inner in inners:
-                parts = Path(inner).parts
-                for i in range(1, len(parts) + 1):
-                    pat = "/" + str(Path(*parts[:i]))
-                    if pat not in seen:
-                        seen.add(pat)
-                        filt += ["--include", pat]
-                filt += ["--include", f"/{inner}/**"]
-            filt += ["--exclude", "*"]
-        steps.append((f"Restoring {len(inners)} item(s) to {t['path']}",
-                      ["rsync", "-a", "--info=progress2", "--no-inc-recursive",
-                       *filt, f"{t['dir']}/", f"{t['path']}/"]))
+        # --files-from takes names literally (no *, ? or [ ] wildcards), unlike --include.
+        filt = []
+        if "" not in inners:            # "" = the whole tier folder was selected
+            lst = tempfile.NamedTemporaryFile("w", prefix="restore-", suffix=".txt", delete=False)
+            lst.write("\n".join(inners) + "\n")
+            lst.close()
+            filt = ["-r", f"--files-from={lst.name}"]
+        # Files that get replaced are kept on the backup drive, not lost.
+        keep = BACKUP_DST / "restore-overwritten" / stamp / (t["name"] or "projects")
+        steps.append((f"Restoring {len(inners)} item(s) to {t['path']} (replaced files kept in {keep})",
+                      ["rsync", "-a", "-H", "--info=progress2", "--no-inc-recursive",
+                       "--backup", f"--backup-dir={keep}",
+                       *filt, *_own_state_excludes(t["path"]), f"{t['dir']}/", f"{t['path']}/"]))
 
-    job = _start_job("restore", _steps_script(steps), snapshot=name)
+    job = _start_job("restore", _locked(_steps_script(steps)), snapshot=name)
     return JSONResponse(
         status_code=202,
         content={
@@ -1499,41 +1686,98 @@ def start_selective_restore(name: str, req: SelectiveRestoreRequest):
     )
 
 # --- Browse snapshot ---
-@app.get("/api/snapshots/{name}/browse")
-def browse_snapshot(name: str, path: str = ""):
+def _inside_snapshot(name: str, path: str) -> tuple[Path, Path]:
+    """(snapshot dir, resolved target) or 400/404. Symlinks are followed only when they
+    stay inside the snapshot, so a link to /etc or to the live drive is never served."""
     snap_path = _validate_snapshot(name)
-    browse_path = (snap_path / path).resolve()
-
-    # Security: path must stay within snapshot
-    if not str(browse_path).startswith(str(snap_path.resolve())):
-        raise HTTPException(400, "Path traversal not allowed")
-    if not browse_path.exists():
+    root = snap_path.resolve()
+    target = (snap_path / path).resolve()
+    if target != root and not str(target).startswith(str(root) + os.sep):
+        raise HTTPException(400, "Path is outside the snapshot")
+    if not target.exists():
         raise HTTPException(404, "Path not found in snapshot")
+    return snap_path, target
 
+def _link_in_snapshot(snap: Path, link_target: str) -> str | None:
+    """Where an absolute symlink's target lives inside this snapshot, if it points into a
+    tier (e.g. /mnt/external/micron-x10/ai/x -> gold/ai/x). Lets the browser follow links
+    that, read literally, point at the live drive instead of the copy."""
+    if not link_target.startswith("/"):
+        return None
+    best = None
+    for t in tiers.snapshot_tiers(snap):
+        src = t["path"].rstrip("/")
+        if t["name"] and (link_target == src or link_target.startswith(src + "/")):
+            if best is None or len(src) > len(best[0]):
+                best = (src, t["name"])
+    if not best:
+        return None
+    rest = link_target[len(best[0]):].lstrip("/")
+    return f"{best[1]}/{rest}" if rest else best[1]
+
+@app.get("/api/snapshots/{name}/browse")
+def browse_snapshot(name: str, path: str = "", offset: int = 0, limit: int = 500):
+    """One folder of a snapshot, a page at a time (folders can hold millions of entries).
+
+    Entries: name, type (dir | file | link | other), size, mtime; links also carry their
+    target and, when it points into a tier of this snapshot, `maps_to` (the copy's path).
+    """
+    snap_path, browse_path = _inside_snapshot(name, path)
+    limit = max(1, min(limit, 5000))
+    offset = max(0, offset)
     if browse_path.is_file():
-        stat = browse_path.stat()
-        return {"type": "file", "name": browse_path.name,
-                "size": stat.st_size, "size_human": _human_size(stat.st_size)}
-
-    entries = []
+        st = browse_path.stat()
+        return {"type": "file", "name": browse_path.name, "size": st.st_size,
+                "size_human": _human_size(st.st_size), "mtime": st.st_mtime}
+    at_root = browse_path == snap_path.resolve()
     try:
-        at_root = browse_path == snap_path.resolve()
-        for entry in sorted(browse_path.iterdir()):
-            if at_root and entry.name.startswith('.'):
-                continue  # snapshot metadata; dotfiles inside a tier (.claude, .ssh) are shown
-            try:
-                stat = entry.stat()
-                entries.append({
-                    "name": entry.name,
-                    "type": "dir" if entry.is_dir() else "file",
-                    "size": stat.st_size if entry.is_file() else None,
-                    "size_human": _human_size(stat.st_size) if entry.is_file() else None,
-                })
-            except OSError:
-                continue
+        with os.scandir(browse_path) as it:
+            names = sorted(e.name for e in it
+                           if not (at_root and e.name.startswith(".")))  # snapshot metadata
     except PermissionError:
-        raise HTTPException(403, "Permission denied")
-    return {"type": "dir", "path": path, "entries": entries}
+        raise HTTPException(403, "Permission denied (the backup kept this folder's original permissions)")
+    entries = []
+    for n in names[offset:offset + limit]:
+        full = browse_path / n
+        try:
+            st = full.lstat()
+        except OSError:
+            continue
+        row = {"name": n, "mtime": st.st_mtime}
+        if _stat.S_ISLNK(st.st_mode):
+            target = os.readlink(full)
+            row.update(type="link", target=target, maps_to=_link_in_snapshot(snap_path, target))
+        elif _stat.S_ISDIR(st.st_mode):
+            row.update(type="dir")
+        elif _stat.S_ISREG(st.st_mode):
+            row.update(type="file", size=st.st_size, size_human=_human_size(st.st_size))
+        else:
+            row.update(type="other")
+        entries.append(row)
+    entries.sort(key=lambda r: (r["type"] != "dir", r["name"].lower()))
+    return {"type": "dir", "path": path, "entries": entries,
+            "total": len(names), "offset": offset, "limit": limit}
+
+@app.get("/api/snapshots/{name}/download")
+def download_from_snapshot(name: str, path: str):
+    """Download one file, or a folder as a .tar stream, straight from a snapshot."""
+    _snap, target = _inside_snapshot(name, path)
+    if target.is_file():
+        return FileResponse(target, filename=target.name)
+    if not target.is_dir():
+        raise HTTPException(400, "Only files and folders can be downloaded")
+    proc = subprocess.Popen(["tar", "-C", str(target.parent), "-cf", "-", "--", target.name],
+                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    def stream():
+        try:
+            while chunk := proc.stdout.read(1 << 20):
+                yield chunk
+        finally:
+            proc.kill()
+            proc.wait()
+    safe = re.sub(r'[^A-Za-z0-9._-]', '_', target.name) or "folder"
+    return StreamingResponse(stream(), media_type="application/x-tar",
+                             headers={"Content-Disposition": f'attachment; filename="{safe}.tar"'})
 
 # --- Job status ---
 @app.get("/api/jobs/current")
@@ -1746,7 +1990,7 @@ def job_status():
             "output_tail": [
                 f"External backup detected (PID {ej.pid})",
                 f"Destination: {ej.snapshot_path}",
-                f"Progress estimated by monitoring destination size",
+                "Progress estimated by monitoring destination size",
             ],
             "phase": "transferring",
             "progress": {
@@ -1763,36 +2007,84 @@ def job_status():
             "external": True,
         }
 
+def _stop_pid_tree(pid: int, grace: float = 60.0, alive=None):
+    """SIGTERM a process (and its group when it leads one), wait for its own cleanup, then
+    SIGKILL. backup.sh's trap only logs and exits, so `grace` is rarely needed in full."""
+    try:
+        pgid = os.getpgid(pid)
+    except ProcessLookupError:
+        return
+    sig_target = (lambda sig: os.killpg(pgid, sig)) if pgid == pid else (lambda sig: os.kill(pid, sig))
+    try:
+        sig_target(15)
+    except (ProcessLookupError, PermissionError):
+        return
+    def _alive() -> bool:
+        if alive is not None:          # our own child: poll() reaps it (kill(0) sees zombies)
+            return alive()
+        try:
+            os.kill(pid, 0)
+            return True
+        except ProcessLookupError:
+            return False
+    deadline = time.monotonic() + grace
+    while time.monotonic() < deadline:
+        if not _alive():
+            return
+        time.sleep(0.2)
+    try:
+        sig_target(9)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+def _backup_script_parent(pid: int) -> int | None:
+    """The backup.sh process an external rsync belongs to (walks up the parent chain)."""
+    for _ in range(6):
+        try:
+            stat_ = Path(f"/proc/{pid}/stat").read_text()
+            pid = int(stat_.rsplit(")", 1)[1].split()[1])
+            if pid <= 1:
+                return None
+            cmd = Path(f"/proc/{pid}/cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace")
+            if str(BACKUP_SCRIPT) in cmd:
+                return pid
+        except (OSError, ValueError, IndexError):
+            return None
+    return None
+
+def _clean_partials_later():
+    """After a stop: delete the interrupted run's hidden partial snapshot in the background."""
+    def run():
+        time.sleep(2)
+        if _lock_busy():
+            return            # something new started; the next backup cleans up instead
+        subprocess.run(["python3", str(HERE / "retention.py"), "clean", str(BACKUP_DST), str(CONFIG_FILE)],
+                       capture_output=True, timeout=6 * 3600)
+    threading.Thread(target=run, daemon=True).start()
+
 @app.post("/api/jobs/stop")
 def stop_job():
     global _current_job, _external_job
-    # Stop portal-managed job
+    # Stop portal-managed job (its own process group: bash script, rsync, filters)
     if _current_job and _current_job.process.poll() is None:
-        pid = _current_job.process.pid
-        try:
-            os.killpg(os.getpgid(pid), 15)  # SIGTERM the group
-        except (ProcessLookupError, PermissionError):
-            pass
-        try:
-            _current_job.process.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            try:
-                os.killpg(os.getpgid(pid), 9)  # SIGKILL
-            except (ProcessLookupError, PermissionError):
-                _current_job.process.kill()
-        subprocess.run(["pkill", "-f", f"rsync.*{BACKUP_DST}"],
-                       capture_output=True, timeout=5)
-        job_type = _current_job.job_type
+        job = _current_job
+        _stop_pid_tree(job.process.pid, alive=lambda: job.process.poll() is None)
+        job.process.wait(timeout=10)
         _current_job = None
-        return {"stopped": True, "job_type": job_type}
-    # Stop external job
+        if job.job_type == "backup":
+            _clean_partials_later()
+        return {"stopped": True, "job_type": job.job_type,
+                "note": "The partial snapshot is being removed in the background."}
+    # Stop a cron-started backup: stop backup.sh itself (not just rsync), so it cannot
+    # carry on and finish a truncated snapshot.
     with _external_lock:
         if _external_job:
-            try:
-                os.kill(_external_job.pid, 15)
-            except ProcessLookupError:
-                pass
+            script = _backup_script_parent(_external_job.pid)
+            if script:
+                os.kill(script, 15)           # trap logs and exits once rsync is gone
+            _stop_pid_tree(_external_job.pid, grace=10)
             _external_job = None
+            _clean_partials_later()
             return {"stopped": True, "job_type": "backup (external)"}
     raise HTTPException(404, "No running job to stop")
 
@@ -1801,7 +2093,7 @@ def _parse_changes_deep(changes_txt: Path, depth: int = 2) -> dict:
     tier/top-folder (e.g. platinum/projects) then the next folder down."""
     from collections import defaultdict
 
-    tier_names = set(((tiers.read_layout(changes_txt.parent) or {}).get("tiers") or {}))
+    tier_names = set((tiers.read_layout(changes_txt.parent) or {}).get("tiers") or {})
     def make_node():
         return {"added": 0, "modified": 0, "deleted": 0, "children": defaultdict(make_node)}
     tree = defaultdict(make_node)
@@ -1881,20 +2173,16 @@ def verify_snapshot_stream(name: str):
         yield f"data: {json.dumps({'total': total, 'checked': 0, 'status': 'scanning'})}\n\n"
 
         for i, (snap_file, src_file, rel) in enumerate(sample, 1):
-            try:
-                snap_hash = hashlib.sha256(snap_file.read_bytes()).hexdigest()
-                src_hash = hashlib.sha256(src_file.read_bytes()).hexdigest()
-                if snap_hash == src_hash:
-                    passed += 1
-                    yield f"data: {json.dumps({'file': rel, 'result': 'pass', 'checked': i, 'total': total, 'passed': passed, 'failed': failed})}\n\n"
-                else:
-                    failed += 1
-                    errors.append({"file": rel, "reason": "checksum_mismatch"})
-                    yield f"data: {json.dumps({'file': rel, 'result': 'fail', 'reason': 'checksum_mismatch', 'checked': i, 'total': total, 'passed': passed, 'failed': failed})}\n\n"
-            except Exception as e:
+            r = _compare_file(snap_file, src_file)
+            if r == "pass":
+                passed += 1
+                yield f"data: {json.dumps({'file': rel, 'result': 'pass', 'checked': i, 'total': total, 'passed': passed, 'failed': failed})}\n\n"
+            elif r == "changed_since":
+                yield f"data: {json.dumps({'file': rel, 'result': 'skip', 'reason': 'changed since the backup', 'checked': i, 'total': total, 'passed': passed, 'failed': failed})}\n\n"
+            else:
                 failed += 1
-                errors.append({"file": rel, "reason": str(e)})
-                yield f"data: {json.dumps({'file': rel, 'result': 'fail', 'reason': str(e), 'checked': i, 'total': total, 'passed': passed, 'failed': failed})}\n\n"
+                errors.append({"file": rel, "reason": r})
+                yield f"data: {json.dumps({'file': rel, 'result': 'fail', 'reason': r, 'checked': i, 'total': total, 'passed': passed, 'failed': failed})}\n\n"
 
         final_status = "pass" if failed == 0 else "fail"
         result = {"checked": total, "passed": passed, "failed": failed, "errors": errors, "status": final_status}
@@ -1914,11 +2202,15 @@ def snapshot_diff(from_snap: str, to_snap: str):
 
     # rsync FROM the newer snapshot INTO the older one: what it would add is what
     # to_snap added, what it would delete (*deleting) is what to_snap removed.
-    result = subprocess.run(
-        ["rsync", "-a", "--dry-run", "--itemize-changes", "--delete",
-         f"{to_path}/", f"{from_path}/"],
-        capture_output=True, text=True, timeout=120
-    )
+    try:
+        result = subprocess.run(
+            ["rsync", "-a", "--dry-run", "--itemize-changes", "--delete",
+             f"{to_path}/", f"{from_path}/"],
+            capture_output=True, text=True, timeout=600
+        )
+    except subprocess.TimeoutExpired:
+        raise HTTPException(504, "Comparing these snapshots took more than 10 minutes; "
+                                 "compare a narrower pair, or use each snapshot's Changes view")
 
     # Metadata files to skip
     _skip = {".changes.json", ".changes.txt", ".verification.json", ".pre_restore_marker", ".layout.json"}
@@ -1988,8 +2280,8 @@ def sync_offsite(name: str):
 
     remote = f"{offsite['host']}:{offsite['path']}/{name}/"
     cmd = ["rsync", "-a", "--info=progress2", "--no-inc-recursive",
-           "-e", f"ssh -p {offsite.get('port', 22)} -o StrictHostKeyChecking=accept-new",
-           f"{path}/", remote]
+           "-e", f"ssh -p {int(offsite.get('port', 22))} -o StrictHostKeyChecking=accept-new",
+           "--", f"{path}/", remote]
 
     job = _start_job("offsite_sync", cmd, snapshot=name)
     return JSONResponse(
@@ -2007,16 +2299,23 @@ def sync_offsite(name: str):
 def drive_smart():
     data = _get_smart_data()
     if data is None:
-        raise HTTPException(503, "SMART data unavailable. Run: echo 'adam ALL=(root) NOPASSWD: /usr/sbin/smartctl' | sudo tee /etc/sudoers.d/backup-portal")
+        raise HTTPException(503, "SMART data unavailable. Run: echo '" + os.environ.get("USER", "<user>") + " ALL=(root) NOPASSWD: /usr/sbin/smartctl' | sudo tee /etc/sudoers.d/backup-portal")
     return data
 
 # --- Logs ---
 @app.get("/api/logs")
 def read_logs(tail: int = 100):
     if not BACKUP_LOG.exists():
-        return {"lines": [], "total_lines": 0}
-    lines = BACKUP_LOG.read_text().splitlines()
-    return {"lines": lines[-tail:], "total_lines": len(lines)}
+        return {"lines": [], "total_lines": None}
+    tail = max(1, min(int(tail), 5000))
+    size = BACKUP_LOG.stat().st_size
+    with open(BACKUP_LOG, "rb") as f:
+        f.seek(max(0, size - tail * 400))      # ~400 bytes a line is plenty; never read the whole log
+        data = f.read().decode("utf-8", errors="replace")
+    lines = data.replace("\r", "\n").splitlines()
+    if size > tail * 400:
+        lines = lines[1:]                      # first line is probably cut
+    return {"lines": lines[-tail:], "total_lines": None}
 
 @app.get("/api/schedule")
 def get_schedule():
@@ -2062,7 +2361,9 @@ def set_schedule(req: ScheduleRequest):
     """Set or update the backup schedule."""
     cron_expr = _preset_to_cron(req)
 
-    command = f"{BACKUP_SCRIPT} >> {BACKUP_LOG} 2>&1"
+    command = f"{shlex.quote(str(BACKUP_SCRIPT))} >> {shlex.quote(str(BACKUP_LOG))} 2>&1"
+    if "%" in command or "\n" in command:
+        raise HTTPException(500, "The script or log path contains % or a newline, which cron cannot run")
     if req.enabled:
         new_line = f"{cron_expr} {command} {_CRON_MARKER}"
     else:
@@ -2134,7 +2435,6 @@ def dashboard_summary():
         reverse=True,
     )
     total_snapshots = len(snapshots)
-    latest_target = _get_latest_target()
     pinned_set = set(_load_config().get("pinned_snapshots", []))
     pinned_count = len([s for s in snapshots if s in pinned_set])
 
@@ -2143,10 +2443,9 @@ def dashboard_summary():
     latest_age_human = "N/A"
     protection_status = "none"
     protection_label = "No backups"
-    if snapshots:
-        date_part = snapshots[0]
-        if date_part.startswith("pre-restore-"):
-            date_part = date_part[len("pre-restore-"):]
+    regular = [s for s in snapshots if s[:2] == "20"]
+    if regular:
+        date_part = regular[0]
         try:
             latest_dt = datetime.strptime(date_part, "%Y-%m-%d_%H-%M-%S")
             delta = datetime.now() - latest_dt
@@ -2253,4 +2552,4 @@ def dashboard_summary():
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host="0.0.0.0", port=PORT)
+    uvicorn.run(app, host=HOST, port=PORT)

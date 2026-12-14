@@ -45,6 +45,8 @@ def send_notification(notif: dict, subject: str, body: str) -> None:
             data = json.dumps({
                 "subject": subject, "body": body,
                 "timestamp": datetime.now().isoformat(),
+                "text": f"*{subject}*\n{body}",      # what Slack incoming webhooks display
+                "content": f"**{subject}**\n{body}",  # what Discord webhooks display
             }).encode()
             req = urllib.request.Request(
                 webhook["url"], data=data,

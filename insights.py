@@ -60,7 +60,7 @@ def tier_list() -> list[dict]:
                     "path": src["path"], "mount": src.get("mount"), "device_label": src.get("device", ""),
                     "available": A._tier_available(src), "role": "source"})
     out.append({"name": "silver", "label": "Silver", "path": str(A.BACKUP_DST), "mount": str(A.BACKUP_DST),
-                "device_label": "Seagate 8 TB HDD", "available": A._drive_mounted(), "role": "backup"})
+                "device_label": A._load_config().get("backup_label", "Backup drive"), "available": A._drive_mounted(), "role": "backup"})
     return out
 
 
@@ -303,7 +303,6 @@ def _snapshots() -> list[dict]:
         running = getattr(ej, "snapshot_name", None) if ej else None
     except Exception:
         pass
-    cj = A._current_job
     out = []
     for e in sorted(A.BACKUP_DST.iterdir()):
         if not (e.is_dir() and not e.is_symlink() and A.SNAPSHOT_PATTERN.match(e.name)):
@@ -315,11 +314,12 @@ def _snapshots() -> list[dict]:
         tiers = (layout or {}).get("tiers", {})
         if layout is not None:
             statuses = [v.get("status") for v in tiers.values()]
+            # ok: every tier copied; warning: a tier skipped (unplugged) or "incomplete"
+            # (some files unreadable); critical: nothing usable (all tiers failed or skipped)
             status = "ok" if statuses and all(s == "ok" for s in statuses) else \
-                     "critical" if statuses and all(s not in ("ok", "warning") for s in statuses) else "warning"
+                     "critical" if statuses and all(s in ("failed", "skipped") for s in statuses) else "warning"
             end = datetime.fromtimestamp(layout_f.stat().st_mtime)
-        elif e.name == running or (cj and cj.process.poll() is None and cj.job_type == "backup"
-                                   and e.name == max(p.name for p in A.BACKUP_DST.iterdir())):
+        elif e.name == running:
             status, end = "running", None
         elif e.name.startswith("pre-restore-"):
             status, end = "ok", None

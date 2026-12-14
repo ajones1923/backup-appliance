@@ -13,6 +13,10 @@ Two passes, both called by backup.sh:
       Run AFTER a backup. Applies the age policy (simple keep_days, or tiered
       daily/weekly/monthly).
 
+  retention.py clean <backup_dst> <config.json> [keep_name]
+      Delete leftovers of interrupted runs: hidden .inprogress-* folders (except
+      keep_name). Runs at the start of every backup and after the portal stops a job.
+
 Neither pass ever deletes a pinned snapshot, the snapshot `latest` points at, or
 keep_name (the snapshot just written). Snapshot age comes from the directory NAME,
 not its mtime, which rsync and hard-link churn keep bumping.
@@ -56,6 +60,26 @@ def snapshots(dst: Path) -> list[tuple[datetime, Path]]:
         except ValueError:
             continue
     return sorted(out)
+
+
+from tiers import INPROGRESS_PREFIX  # noqa: E402
+
+
+def clean_pass(dst: Path, cfg: dict, keep_name: str | None):
+    """Remove partial snapshots left by an interrupted or failed run."""
+    for d in sorted(dst.iterdir()):
+        if d.name.startswith(INPROGRESS_PREFIX) and d.is_dir() and not d.is_symlink() \
+                and d.name != keep_name:
+            log(f"removing partial snapshot {d.name} (an interrupted or failed run)")
+            force_rm(d)
+
+
+def _int_setting(value, default: int, minimum: int) -> int:
+    """A retention number from config, never below `minimum` (a 0 would delete all history)."""
+    try:
+        return max(minimum, int(value))
+    except (TypeError, ValueError):
+        return default
 
 
 def protected(dst: Path, cfg: dict, keep_name: str | None) -> set[str]:
@@ -121,7 +145,11 @@ def record_space_event(dst: Path, cfg: dict, event: dict):
 
 
 def space_pass(dst: Path, cfg: dict, keep_name: str | None):
-    min_free = float(cfg.get("retention", {}).get("min_free_pct", DEFAULT_MIN_FREE_PCT))
+    clean_pass(dst, cfg, keep_name)   # partial snapshots go first: they are never restorable
+    try:
+        min_free = min(90.0, max(0.0, float(cfg.get("retention", {}).get("min_free_pct", DEFAULT_MIN_FREE_PCT))))
+    except (TypeError, ValueError):
+        min_free = float(DEFAULT_MIN_FREE_PCT)
     before = free_pct(dst)
     if before >= min_free:
         return
@@ -148,11 +176,14 @@ def space_pass(dst: Path, cfg: dict, keep_name: str | None):
 def age_pass(dst: Path, cfg: dict, keep_name: str | None):
     ret = cfg.get("retention", {})
     mode = ret.get("mode", "simple")
-    keep_days = int(ret.get("keep_days", 30))
-    t = ret.get("tiered", {})
-    all_d = int(t.get("all_days", 7))
-    weekly_d = int(t.get("weekly_days", 30))
-    monthly_d = int(t.get("monthly_days", 365))
+    if mode not in ("simple", "tiered"):
+        log(f"WARN - unknown retention mode {mode!r}; nothing deleted")
+        return
+    keep_days = _int_setting(ret.get("keep_days"), 30, 1)
+    t = ret.get("tiered", {}) or {}
+    all_d = _int_setting(t.get("all_days"), 7, 1)
+    weekly_d = _int_setting(t.get("weekly_days"), 30, all_d)
+    monthly_d = _int_setting(t.get("monthly_days"), 365, weekly_d)
     keep = protected(dst, cfg, keep_name)
     now = datetime.now()
     for dt, d in snapshots(dst):
@@ -173,12 +204,13 @@ def age_pass(dst: Path, cfg: dict, keep_name: str | None):
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) < 4 or argv[1] not in ("space", "age"):
+    passes = {"space": space_pass, "age": age_pass, "clean": clean_pass}
+    if len(argv) < 4 or argv[1] not in passes:
         print(__doc__, file=sys.stderr)
         return 2
     dst, cfg = Path(argv[2]), load_config(argv[3])
     keep_name = argv[4] if len(argv) > 4 else None
-    (space_pass if argv[1] == "space" else age_pass)(dst, cfg, keep_name)
+    passes[argv[1]](dst, cfg, keep_name)
     return 0
 
 
