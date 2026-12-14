@@ -41,33 +41,40 @@ Do the same for any **extra source drive** (for example a "Gold" SSD at `/mnt/ex
 ## 2. Install the Appliance
 
 ```bash
-git clone https://github.com/ajones1923/backup-appliance.git ~/projects/backup-appliance
-cd ~/projects/backup-appliance
+git clone https://github.com/ajones1923/backup-appliance.git ~/backup-appliance
+cd ~/backup-appliance
 ./install.sh
 ```
 
-`install.sh`:
-- creates `venv/` and installs the pinned Python dependencies
-- copies `config.example.json` to `config.json` if you don't have one
-- installs the `backup-portal` systemd **user** service, listening on `127.0.0.1:8580`
-- prints the crontab lines it recommends. It doesn't edit your crontab; the portal's **Schedule** card does that.
+`install.sh` checks the tools it needs, creates `venv/` with the pinned dependencies, and asks two questions:
+1. **Where is the backup drive mounted?** It lists your mounted drives; default `/mnt/external/dgx1-backup`.
+2. **What should be protected?** Default: your home folder (tier `platinum`), plus optionally a second drive as `name=path` (for example `gold=/mnt/external/micron-x10`).
 
-Then allow your user services to keep running when you're logged out:
+It writes `config.json` (mode 600), validates it, shows what the first backup would do, and starts the portal as a systemd **user** service on `127.0.0.1:8580`. It never formats, mounts or writes to a drive, and doesn't edit your crontab; the portal's **Schedule** card does that.
+
+**Unattended** (provisioning scripts, Ansible):
+```bash
+./install.sh --backup-dst /mnt/backup --source platinum=~ --source gold=/mnt/ssd --yes
+```
+Add `--no-service` where there's no systemd user session (containers); start the portal with `venv/bin/python app.py`.
+
+Allow your user services to keep running when you're logged out (once):
 ```bash
 sudo loginctl enable-linger "$USER"
 ```
 
 ## 3. Configure
 
-Edit `config.json`; [configuration.md](configuration.md) describes every key. At minimum:
+`config.json` holds everything; [configuration.md](configuration.md) describes every key. Review at least:
 
-- **`sources`**: the drives to protect. Default: your home folder ("platinum") and `/mnt/external/micron-x10` ("gold"). Remove `gold` if you don't have that drive.
+- **`sources`**: the drives to protect.
 - **`excludes`**: live database folders and caches to skip. **Every running database must be excluded and dumped by its own job instead**; see [configuration.md](configuration.md), "Databases".
 
-Check the result without copying anything:
+After any edit, check it:
 ```bash
-./backup.sh --check
+./backup.sh --check        # validates config.json, then shows what a backup would do; copies nothing
 ```
+Backups also validate the config before starting, and refuse to run (with a notification) if it has errors.
 
 ## 4. Open the Portal
 
@@ -92,8 +99,6 @@ See [copper-offsite.md](copper-offsite.md).
 ## Uninstall
 
 ```bash
-systemctl --user disable --now backup-portal
-rm ~/.config/systemd/user/backup-portal.service
-crontab -l | grep -v -e backup-portal-scheduler -e copper.sh | crontab -
+./uninstall.sh
 ```
-Your backups on the drive stay where they are.
+Removes the portal service and the crontab lines that run this folder's scripts (the previous crontab is saved to `crontab.before-uninstall.txt`). Your backups, `config.json` and this folder are left untouched.

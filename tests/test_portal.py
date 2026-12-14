@@ -22,7 +22,7 @@ def portal(site, monkeypatch):
     monkeypatch.setenv("INSIGHTS_DISABLE", "1")
     monkeypatch.delenv("BACKUP_PORTAL_TOKEN", raising=False)
     monkeypatch.delenv("BACKUP_PORTAL_ALLOWED_HOSTS", raising=False)
-    for m in ("app", "insights"):
+    for m in ("app", "insights", "portal", "portal.security", "portal.schedule", "portal.models"):
         sys.modules.pop(m, None)
     app = importlib.import_module("app")
     with TestClient(app.app) as client:
@@ -52,7 +52,7 @@ def test_unknown_host_refused(portal):
 
 def test_token_required_when_configured(site, monkeypatch, portal):
     app, _ = portal
-    monkeypatch.setattr(app, "PORTAL_TOKEN", "s3cret")
+    monkeypatch.setattr(app.security, "PORTAL_TOKEN", "s3cret")
     with TestClient(app.app) as c:
         assert c.get("/api/health").status_code == 401
         assert c.get("/api/health", headers={"Authorization": "Bearer s3cret"}).status_code == 200

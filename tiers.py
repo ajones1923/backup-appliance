@@ -22,6 +22,7 @@ CLI (used by backup.sh and copper.sh):
     tiers.py get <config.json> <key>            a config value (lists: one item per line)
     tiers.py progress-filter <changes.txt> <tier>   split rsync output (see progress_filter)
     tiers.py is-complete <snapshot>             exit 0 if the snapshot finished
+    tiers.py validate <config.json>             report config problems; exit 1 on errors
 """
 
 import json
@@ -213,6 +214,79 @@ def snapshot_excludes(snapshot: Path, cfg: dict) -> list[str]:
     return list(cfg.get("excludes", []))
 
 
+KNOWN_KEYS = {"backup_dst", "backup_label", "sources", "excludes", "canary_paths", "retention",
+              "pinned_snapshots", "schedule", "bwlimit", "auto_verify", "notifications", "offsite"}
+
+
+def validate(cfg: dict, check_paths: bool = True) -> list[tuple[str, str]]:
+    """Problems in a config, as (level, message) with level "error" or "warning".
+
+    Errors would make backups fail or put data in the wrong place; warnings are likely
+    mistakes (an unknown key is usually a typo, and a typo silently means a default).
+    """
+    out = []
+    err = lambda m: out.append(("error", m))
+    warn = lambda m: out.append(("warning", m))
+    for k in sorted(set(cfg) - KNOWN_KEYS):
+        warn(f"unknown setting '{k}' (typo?), ignored")
+    dst = os.path.expanduser(backup_dst(cfg)).rstrip("/")
+    srcs = cfg.get("sources")
+    if srcs is not None and not isinstance(srcs, list):
+        err("'sources' must be a list of {name, path} entries")
+        srcs = []
+    names = set()
+    for i, s in enumerate(srcs or []):
+        if not isinstance(s, dict):
+            err(f"sources[{i}] must be an object with 'name' and 'path'")
+            continue
+        n, p = str(s.get("name", "")), s.get("path")
+        if not _NAME_RE.match(n):
+            err(f"sources[{i}]: name '{n}' must be lowercase letters, digits, '-' or '_'")
+        if n in names:
+            err(f"sources[{i}]: duplicate tier name '{n}'")
+        names.add(n)
+        if n == "_system":
+            err("sources: '_system' is reserved")
+        if not p:
+            err(f"sources[{i}] ('{n}'): 'path' is required")
+            continue
+        p = os.path.expanduser(str(p)).rstrip("/") or "/"
+        # rsync -x never enters another filesystem, so a tier only "contains" the backup
+        # folder when that folder is on the tier's own filesystem (i.e. not a mounted drive).
+        if p == dst or (dst.startswith(p + "/") and _same_fs(p, dst)):
+            err(f"tier '{n}' ({p}) contains the backup folder {dst} on the same drive: it would back itself up")
+        if p.startswith(dst + "/"):
+            err(f"tier '{n}' ({p}) is inside the backup drive {dst}")
+        if check_paths and not os.path.isdir(p):
+            warn(f"tier '{n}': {p} does not exist (it will be skipped)")
+    ex = cfg.get("excludes", [])
+    if not isinstance(ex, list) or not all(isinstance(e, str) and e for e in ex):
+        err("'excludes' must be a list of non-empty strings")
+    ret = cfg.get("retention", {}) or {}
+    if ret.get("mode", "simple") not in ("simple", "tiered"):
+        err(f"retention.mode '{ret.get('mode')}' must be 'simple' or 'tiered' (nothing would be deleted)")
+    try:
+        if int(ret.get("keep_days", 30)) < 1:
+            err("retention.keep_days must be at least 1")
+    except (TypeError, ValueError):
+        err("retention.keep_days must be a whole number of days")
+    bw = cfg.get("bwlimit")
+    if bw not in (None, "") and not re.fullmatch(r"\d+(\.\d+)?[KMGkmg]?", str(bw)):
+        err(f"bwlimit '{bw}' must look like 100M or 50000 (rsync --bwlimit)")
+    for c in cfg.get("canary_paths", []) or []:
+        head = str(c).split("/", 1)[0]
+        if names and head not in names:
+            warn(f"canary '{c}' does not start with a tier name ({', '.join(sorted(names))})")
+    return out
+
+
+def _same_fs(a: str, b: str) -> bool | None:
+    try:
+        return os.stat(a).st_dev == os.stat(b).st_dev
+    except OSError:
+        return None
+
+
 def backup_dst(cfg: dict) -> str:
     return os.environ.get("BACKUP_DST") or cfg.get("backup_dst") or DEFAULT_BACKUP_DST
 
@@ -286,6 +360,21 @@ def main(argv: list[str]) -> int:
         print(backup_dst(_load_config(arg)))
     elif cmd == "progress-filter":
         progress_filter(arg, argv[3] if len(argv) > 3 else "")
+    elif cmd == "validate":
+        # tiers.py validate <config.json> : print problems; exit 1 on any error
+        path = Path(arg)
+        if not path.exists():
+            print(f"error: {path} not found (start from config.example.json)")
+            return 1
+        try:
+            cfg = json.loads(path.read_text())
+        except json.JSONDecodeError as e:
+            print(f"error: {path} is not valid JSON: line {e.lineno}, column {e.colno}: {e.msg}")
+            return 1
+        problems = validate(cfg)
+        for level, msg in problems:
+            print(f"{level}: {msg}")
+        return 1 if any(level == "error" for level, _ in problems) else 0
     elif cmd == "is-complete":
         return 0 if is_complete(Path(arg)) else 1
     elif cmd == "get":

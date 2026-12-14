@@ -1,5 +1,13 @@
 #!/usr/bin/env python3
-"""DGX Spark Backup Portal — simple backup/restore web UI."""
+"""Backup Appliance portal: the web UI and JSON API on port 8580.
+
+Run:  python app.py            (host/port from BACKUP_PORTAL_HOST / BACKUP_PORTAL_PORT)
+  or  uvicorn app:app ...
+
+Structure: this module holds the job runner and the endpoints; portal/ holds the parts
+that stand alone (models, schedule/crontab, request security); tiers.py and retention.py
+are shared with the shell scripts; insights.py serves the /insights page.
+"""
 
 import fcntl
 from contextlib import asynccontextmanager
@@ -8,7 +16,6 @@ import hmac
 import json
 import os
 import shlex
-import socket
 import stat as _stat
 import pty
 import random
@@ -17,16 +24,24 @@ import shutil
 import subprocess
 import threading
 import time
-from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
-from pydantic import BaseModel
+from fastapi.staticfiles import StaticFiles
 
 import retention
 import tiers
+from portal import __version__, security
+from portal.models import (
+    ExternalJob, NoteRequest, OffsiteConfig, PinRequest, ProgressPoint, RestoreRequest,
+    RunningJob, ScheduleRequest, SelectiveRestoreRequest, ExcludeRequest,
+)
+from portal.schedule import (
+    _CRON_MARKER, _compute_next_run, _get_backup_cron_line, _humanize_cron, _preset_to_cron,
+    _read_crontab, _write_crontab,
+)
 
 # --- Configuration ---
 # The backup drive (Silver) holds snapshots of every source tier listed in config.json
@@ -47,9 +62,6 @@ BACKUP_LOG = BACKUP_DST / "backup.log"
 SNAPSHOT_PATTERN = re.compile(r"^(pre-restore-)?\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}$")
 PORT = int(os.environ.get("BACKUP_PORTAL_PORT", "8580"))
 HOST = os.environ.get("BACKUP_PORTAL_HOST", "127.0.0.1")
-# Optional shared secret. When set, every /api call needs it (cookie set by visiting
-# /?token=<secret> once, or an "Authorization: Bearer <secret>" header).
-PORTAL_TOKEN = os.environ.get("BACKUP_PORTAL_TOKEN", "")
 _SKIP_MOUNT_CHECK = os.environ.get("BACKUP_SKIP_MOUNT_CHECK") == "1"
 # rsync exit codes that still mean "the copy is good": 0 ok, 24 files vanished mid-copy
 _RSYNC_OK = (0, 24)
@@ -62,68 +74,6 @@ RSYNC_PROGRESS_RE = re.compile(
     r"([\d,]+)\s+(\d+)%\s+([\d.]+\S+/s)\s+(\S+)\s+(?:\(xfr#(\d+),\s*to-chk=(\d+)/(\d+)\))?"
 )
 
-# --- Models ---
-class RestoreRequest(BaseModel):
-    confirm: bool = False
-    tiers: list[str] | None = None  # None = every tier in the snapshot
-
-class NoteRequest(BaseModel):
-    note: str
-
-class ExcludeRequest(BaseModel):
-    patterns: list[str]
-
-class OffsiteConfig(BaseModel):
-    host: str
-    path: str
-    port: int = 22
-
-class DriveConfig(BaseModel):
-    primary: str = "/mnt/external/dgx1-backup"
-    secondary: str | None = None
-    mode: str = "alternate"  # alternate | manual
-
-class SelectiveRestoreRequest(BaseModel):
-    paths: list[str]
-    confirm: bool = False
-
-class PinRequest(BaseModel):
-    pinned: bool
-
-class ScheduleRequest(BaseModel):
-    preset: str  # "every_2h"|"every_4h"|"every_6h"|"every_12h"|"daily"|"weekly"|"custom"
-    cron_expression: str | None = None
-    time: str | None = None       # "HH:MM" for daily/weekly
-    day_of_week: int | None = None  # 0=Sun..6=Sat for weekly
-    enabled: bool = True
-
-@dataclass
-class ProgressPoint:
-    timestamp: float
-    bytes_transferred: int
-    percent: int
-    speed: str
-    eta: str
-    files_transferred: int
-    files_remaining: int
-    files_total: int
-
-@dataclass
-class RunningJob:
-    process: subprocess.Popen
-    job_type: str  # "backup" | "restore" | "offsite_sync"
-    started_at: datetime
-    snapshot: str | None = None
-    output_lines: list[str] = field(default_factory=list)
-    progress: ProgressPoint | None = None
-    progress_history: list[dict] = field(default_factory=list)
-    phase: str = "initializing"  # initializing, scanning, transferring, finalizing, pruning, done
-    disk_progress_history: list[dict] = field(default_factory=list)
-    last_disk_size: int = 0
-    last_disk_speed: float = 0.0
-    last_disk_check: float = 0.0
-    disk_size_at_start: int = 0
-
 # --- State ---
 _current_job: RunningJob | None = None
 _job_lock = threading.Lock()
@@ -131,17 +81,6 @@ _size_cache: dict[str, int] = {}
 _size_inflight: set[str] = set()
 
 # External job tracking (for backups started outside the portal)
-@dataclass
-class ExternalJob:
-    pid: int
-    snapshot_name: str
-    snapshot_path: Path
-    detected_at: datetime
-    source_size: int  # estimated total size of source
-    size_history: list[dict] = field(default_factory=list)
-    last_size: int = 0
-    last_speed: float = 0.0  # bytes/sec
-
 _external_job: ExternalJob | None = None
 _external_lock = threading.RLock()  # re-entrant: job_status holds it while calling _update_external_job
 _source_size_estimate: int = 0  # cached source size
@@ -427,147 +366,6 @@ def _source_for(snap: Path, file_in_snapshot: Path) -> Path | None:
     except HTTPException:
         return None
     return Path(t["path"]) / inner if inner else None
-
-# --- Schedule / crontab helpers ---
-_CRON_MARKER = "# backup-portal-scheduler"
-_PRESET_CRONS = {
-    "every_2h": "0 */2 * * *",
-    "every_4h": "0 */4 * * *",
-    "every_6h": "0 */6 * * *",
-    "every_12h": "0 */12 * * *",
-}
-# One cron field: digits, *, ranges, steps and lists only. No @macros, %, newlines or words,
-# so a schedule can never smuggle a command into the crontab.
-_CRON_FIELD_RE = re.compile(r"^[0-9*/,-]{1,40}$")
-_DOW_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
-
-def _parse_time_str(time_str: str | None) -> tuple[int, int]:
-    if not time_str:
-        raise HTTPException(400, "Time is required for this preset (format: HH:MM)")
-    parts = time_str.split(":")
-    if len(parts) != 2:
-        raise HTTPException(400, "Time must be HH:MM format")
-    try:
-        hour, minute = int(parts[0]), int(parts[1])
-    except ValueError:
-        raise HTTPException(400, "Time values must be numeric (HH:MM)")
-    if not (0 <= hour <= 23 and 0 <= minute <= 59):
-        raise HTTPException(400, "Invalid time values")
-    return hour, minute
-
-def _preset_to_cron(req: ScheduleRequest) -> str:
-    if req.preset == "custom":
-        if not req.cron_expression:
-            raise HTTPException(400, "Custom preset requires cron_expression")
-        parts = req.cron_expression.strip().split()
-        if len(parts) != 5 or not all(_CRON_FIELD_RE.match(p) for p in parts):
-            raise HTTPException(400, "Cron expression must be 5 fields of digits, *, /, - and , "
-                                     "(min hour day-of-month month day-of-week), e.g. 0 2 * * *")
-        return " ".join(parts)
-    if req.preset in _PRESET_CRONS:
-        return _PRESET_CRONS[req.preset]
-    if req.preset == "daily":
-        hour, minute = _parse_time_str(req.time)
-        return f"{minute} {hour} * * *"
-    if req.preset == "weekly":
-        hour, minute = _parse_time_str(req.time)
-        dow = req.day_of_week if req.day_of_week is not None else 0
-        if not (0 <= dow <= 6):
-            raise HTTPException(400, "day_of_week must be 0-6")
-        return f"{minute} {hour} * * {dow}"
-    raise HTTPException(400, f"Unknown preset: {req.preset}")
-
-def _match_cron_field(field_expr: str, value: int) -> bool:
-    if field_expr == "*":
-        return True
-    for part in field_expr.split(","):
-        if "/" in part:
-            base, step = part.split("/", 1)
-            step = int(step)
-            start = 0 if base == "*" else int(base)
-            if step > 0 and value >= start and (value - start) % step == 0:
-                return True
-        elif "-" in part:
-            lo, hi = part.split("-", 1)
-            if int(lo) <= value <= int(hi):
-                return True
-        else:
-            if int(part) == value:
-                return True
-    return False
-
-def _compute_next_run(cron_expr: str) -> str | None:
-    """Compute next run time from a 5-field cron expression."""
-    try:
-        parts = cron_expr.strip().split()
-        if len(parts) != 5:
-            return None
-        min_f, hour_f, dom_f, month_f, dow_f = parts
-        now = datetime.now()
-        candidate = now.replace(second=0, microsecond=0) + timedelta(minutes=1)
-        for _ in range(10080):  # scan up to 7 days
-            cron_dow = (candidate.weekday() + 1) % 7  # convert Mon=0 to Sun=0
-            if (_match_cron_field(min_f, candidate.minute) and
-                _match_cron_field(hour_f, candidate.hour) and
-                _match_cron_field(dom_f, candidate.day) and
-                _match_cron_field(month_f, candidate.month) and
-                _match_cron_field(dow_f, cron_dow)):
-                return candidate.isoformat()
-            candidate += timedelta(minutes=1)
-        return None
-    except Exception:
-        return None
-
-def _humanize_cron(cron_expr: str) -> str:
-    parts = cron_expr.strip().split()
-    if len(parts) != 5:
-        return cron_expr
-    minute, hour, dom, month, dow = parts
-    if dom == "*" and month == "*" and dow == "*":
-        if minute == "0" and hour.startswith("*/"):
-            return f"Every {hour.split('/')[1]} hours"
-        if hour != "*" and minute != "*" and not hour.startswith("*/"):
-            try:
-                h, m = int(hour), int(minute)
-                ampm = "AM" if h < 12 else "PM"
-                h12 = h % 12 or 12
-                return f"Daily at {h12}:{m:02d} {ampm}"
-            except ValueError:
-                pass
-    if dom == "*" and month == "*" and dow != "*":
-        try:
-            d, h, m = int(dow), int(hour), int(minute)
-            ampm = "AM" if h < 12 else "PM"
-            h12 = h % 12 or 12
-            return f"Weekly on {_DOW_NAMES[d]} at {h12}:{m:02d} {ampm}"
-        except (ValueError, IndexError):
-            pass
-    return cron_expr
-
-def _read_crontab() -> list[str]:
-    try:
-        result = subprocess.run(["crontab", "-l"], capture_output=True, text=True, timeout=5)
-        if result.returncode != 0:
-            return []
-        return result.stdout.splitlines()
-    except Exception:
-        return []
-
-def _write_crontab(lines: list[str]):
-    content = "\n".join(lines) + "\n"
-    proc = subprocess.run(
-        ["crontab", "-"], input=content, capture_output=True, text=True, timeout=5
-    )
-    if proc.returncode != 0:
-        raise HTTPException(500, f"Failed to write crontab: {proc.stderr.strip()}")
-
-def _get_backup_cron_line(lines: list[str]) -> tuple[int | None, str | None]:
-    """Find the backup-portal-managed cron line."""
-    # Only the line carrying our marker: never touch another tool's backup.sh job.
-    for i, line in enumerate(lines):
-        if line.rstrip().endswith(_CRON_MARKER):
-            return i, line
-    return None, None
 
 def _get_latest_target() -> str | None:
     latest = BACKUP_DST / "latest"
@@ -1012,57 +810,13 @@ async def _lifespan(_app):
     _insights.start()
     yield
 
-app = FastAPI(title="Backup Appliance Portal")
-
-# --- Request guard (see SECURITY.md) ---
-def _allowed_hosts() -> set[str]:
-    """Host names this portal answers to. Blocks DNS rebinding: a web page on another
-    site cannot reach the portal under a name it controls. Extra names (a Tailscale or
-    DNS name) are ADDED with a comma list in BACKUP_PORTAL_ALLOWED_HOSTS; "*" disables the check."""
-    extra = {h.strip().lower() for h in os.environ.get("BACKUP_PORTAL_ALLOWED_HOSTS", "").split(",") if h.strip()}
-    if "*" in extra:
-        return {"*"}
-    hosts = {"localhost", "127.0.0.1", "::1", "testserver"} | extra
-    hn = socket.gethostname().lower()
-    hosts |= {hn, f"{hn}.local"}
-    try:
-        out = subprocess.run(["hostname", "-I"], capture_output=True, text=True, timeout=5).stdout
-        hosts |= {ip.lower() for ip in out.split()}
-    except Exception:
-        pass
-    return hosts
-
-_ALLOWED_HOSTS = _allowed_hosts()
-_SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
-
-def _request_token(request) -> str:
-    auth = request.headers.get("authorization", "")
-    if auth.lower().startswith("bearer "):
-        return auth[7:].strip()
-    return request.cookies.get("bp_token", "")
-
-@app.middleware("http")
-async def _guard(request, call_next):
-    host = request.headers.get("host", "").lower()
-    host = host[1:].split("]")[0] if host.startswith("[") else host.rsplit(":", 1)[0] if host.count(":") == 1 else host
-    if "*" not in _ALLOWED_HOSTS and host not in _ALLOWED_HOSTS:
-        return JSONResponse(status_code=403, content={
-            "detail": f"Host '{host}' is not allowed. Add it to BACKUP_PORTAL_ALLOWED_HOSTS."})
-    path = request.url.path
-    if PORTAL_TOKEN and path.startswith("/api/"):
-        if not hmac.compare_digest(_request_token(request), PORTAL_TOKEN):
-            return JSONResponse(status_code=401, content={
-                "detail": "Not signed in: open the portal once as /?token=<your token>"})
-    # CSRF: a page on another site can make a browser send a simple POST here, but it
-    # cannot add a custom header without a CORS preflight, which this portal never allows.
-    if request.method not in _SAFE_METHODS and request.headers.get("x-backup-portal") != "1":
-        return JSONResponse(status_code=403, content={
-            "detail": "Missing X-Backup-Portal: 1 header (cross-site request protection)"})
-    return await call_next(request)
+app = FastAPI(title="Backup Appliance Portal", version=__version__)
+app.middleware("http")(security.guard)
+app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
 
 def _page(name: str, token: str | None):
     resp = FileResponse(HERE / name, headers={"Cache-Control": "no-cache"})
-    if PORTAL_TOKEN and token and hmac.compare_digest(token, PORTAL_TOKEN):
+    if security.PORTAL_TOKEN and token and hmac.compare_digest(token, security.PORTAL_TOKEN):
         resp.set_cookie("bp_token", token, httponly=True, samesite="strict", max_age=90 * 86400)
     return resp
 
@@ -1083,7 +837,7 @@ def serve_insights(token: str | None = None):
 @app.get("/api/health")
 def health():
     mounted = _drive_mounted()
-    return {"status": "ok" if mounted else "degraded", "drive_mounted": mounted}
+    return {"status": "ok" if mounted else "degraded", "drive_mounted": mounted, "version": __version__}
 
 @app.post("/api/drive/eject")
 def eject_drive():
@@ -1454,41 +1208,6 @@ def set_offsite(req: OffsiteConfig):
     cfg["offsite"] = req.model_dump()
     _save_config(cfg)
     return cfg["offsite"]
-
-# --- Drive config ---
-@app.get("/api/config/drives")
-def get_drive_config():
-    return _load_config().get("drives", {"primary": str(BACKUP_DST)})
-
-@app.put("/api/config/drives")
-def set_drive_config(req: DriveConfig):
-    cfg = _load_config()
-    cfg["drives"] = req.model_dump()
-    _save_config(cfg)
-    return cfg["drives"]
-
-@app.get("/api/drives")
-def list_drives():
-    cfg = _load_config()
-    drive_cfg = cfg.get("drives", {"primary": str(BACKUP_DST)})
-    drives = []
-    for key in ["primary", "secondary"]:
-        path = drive_cfg.get(key)
-        if not path:
-            continue
-        mounted = os.path.ismount(path)
-        if mounted:
-            usage = shutil.disk_usage(path)
-            drives.append({
-                "role": key, "path": path, "mounted": True,
-                "total": usage.total, "used": usage.used, "free": usage.free,
-                "total_human": _human_size(usage.total),
-                "used_human": _human_size(usage.used),
-                "free_human": _human_size(usage.free),
-            })
-        else:
-            drives.append({"role": key, "path": path, "mounted": False})
-    return drives
 
 # --- Backup estimate ---
 @app.post("/api/backup/estimate")
@@ -2412,15 +2131,6 @@ def delete_schedule():
     _save_config(cfg)
 
     return {"configured": False, "enabled": False}
-
-@app.get("/api/cron")
-def cron_status_legacy():
-    """Legacy endpoint for backward compatibility."""
-    sched = get_schedule()
-    return {
-        "configured": sched.get("configured", False),
-        "schedule": sched.get("cron_line", ""),
-    }
 
 @app.get("/api/dashboard")
 def dashboard_summary():

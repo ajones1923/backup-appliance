@@ -61,7 +61,17 @@ BWLIMIT_ARGS=()
 BWLIMIT_VAL="${BWLIMIT:-$(cfg_list bwlimit | head -1)}"
 [ -n "$BWLIMIT_VAL" ] && BWLIMIT_ARGS=(--bwlimit="$BWLIMIT_VAL")
 
+# Refuse a config with errors (wrong place, self-backup, bad options) before touching anything
+if ! VALIDATION=$(python3 "$SCRIPT_DIR/tiers.py" validate "$CONFIG"); then
+    echo "$VALIDATION" >&2
+    [ "$CHECK" -eq 1 ] && exit 1
+    log "ERROR - config.json has errors; no backup taken: $(echo "$VALIDATION" | grep '^error' | paste -sd';')"
+    notify "Backup Failed" "config.json has errors, so no backup was taken: $VALIDATION"
+    exit 1
+fi
+
 if [ "$CHECK" -eq 1 ]; then
+    [ -n "$VALIDATION" ] && echo "$VALIDATION"
     echo "Backup drive: $BACKUP_DST ($(df -h --output=avail "$BACKUP_DST" | tail -1 | tr -d ' ') free)"
     echo "Excludes:     ${#EXCLUDE_ARGS[@]} patterns"
     [ -n "$BWLIMIT_VAL" ] && echo "Bandwidth:    $BWLIMIT_VAL"
@@ -92,9 +102,7 @@ fi
 
 # Interrupted: leave the hidden work folder for the next run to delete (deleting millions
 # of files here would keep the process alive long after it was asked to stop).
-INTERRUPTED=0
 on_signal() {
-    INTERRUPTED=1
     log "INTERRUPTED - partial snapshot $(basename "$WORK") will be removed by the next run"
     exit 130
 }

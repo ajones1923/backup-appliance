@@ -1,5 +1,10 @@
 # Backup Appliance
 
+[![CI](https://github.com/ajones1923/backup-appliance/actions/workflows/ci.yml/badge.svg)](https://github.com/ajones1923/backup-appliance/actions/workflows/ci.yml)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)
+![Platform: Ubuntu / DGX OS](https://img.shields.io/badge/platform-Ubuntu%20%7C%20DGX%20OS-76b900.svg)
+
 **Nightly, browsable, versioned backups of a workstation's drives onto one external disk, with an encrypted offsite copy, a web portal, and a guided restore onto new hardware.** Built for the NVIDIA DGX Spark; runs on any Ubuntu machine.
 
 ```
@@ -19,6 +24,11 @@
 - **Built not to make things worse.** An interrupted or failed run can't become a "backup" (runs write to a hidden folder and are renamed only when complete). Restores take a safety snapshot first, never cross into other filesystems, and never delete what the backup couldn't read.
 - **Recovery is written for the worst day.** A step-by-step guide in plain language, and a `recover.sh` saved on the backup drive itself, so a new machine needs nothing from the internet to get started.
 
+<p align="center">
+  <img src="docs/images/portal-snapshots.png" alt="Snapshot list with a per-night change heatmap" width="49%">
+  <img src="docs/images/portal-browse.png" alt="Browsing a snapshot; a link into another drive opens that drive's copy in the same backup" width="49%">
+</p>
+
 ## What You Get
 
 | | |
@@ -30,17 +40,26 @@
 | `copper.sh` | Encrypted offsite copy to Google Drive with restic + rclone, under the provider's daily upload cap |
 | `recover.sh` | Guided restore onto a new machine: checks, previews, then copies. Asks before replacing anything |
 | `dr-drill.sh` | Monthly proof that backups restore: samples files, restores them to a scratch folder, compares checksums |
+| `install.sh` / `uninstall.sh` | Guided setup (or unattended with flags), and a clean removal that leaves backups alone |
 
 ## Quick Start
 
+You need an ext4 drive mounted for backups (see [Installation](docs/installation.md), "Prepare the backup drive").
+
 ```bash
-git clone https://github.com/ajones1923/backup-appliance.git ~/projects/backup-appliance
-cd ~/projects/backup-appliance
-./install.sh                 # venv, config.json, portal service on 127.0.0.1:8580
-$EDITOR config.json          # what to back up and what to skip
-./backup.sh --check          # what tonight's backup would do; copies nothing
+git clone https://github.com/ajones1923/backup-appliance.git ~/backup-appliance
+cd ~/backup-appliance
+./install.sh            # asks which drive holds backups and what to protect, then starts the portal
 ```
-Open **http://localhost:8580**, click **Backup Now**, then set a schedule. Full walkthrough: [docs/installation.md](docs/installation.md).
+
+Open **http://localhost:8580**, click **Backup Now**, then set a schedule. That's it.
+
+Unattended (for provisioning scripts):
+```bash
+./install.sh --backup-dst /mnt/backup --source platinum=~ --source gold=/mnt/ssd --yes
+```
+
+`./backup.sh --check` shows what a backup would do and validates `config.json` at any time; `./uninstall.sh` removes the service and cron lines but never touches your backups.
 
 ## Documentation
 
@@ -61,9 +80,21 @@ Open **http://localhost:8580**, click **Backup Now**, then set a schedule. Full 
 
 Ubuntu 22.04 or 24.04 (DGX OS works), Python ≥ 3.10, rsync, cron, and an ext4 backup drive at least 1.5× the size of what you protect. Optional: smartmontools (drive health), restic + rclone (offsite), fio (benchmarks in `bench/`).
 
+## Project Layout
+
+```
+backup.sh  copper.sh  recover.sh  dr-drill.sh    the scripts cron and you run
+tiers.py  retention.py  notify.py                shared by the scripts and the portal
+app.py  insights.py  portal/  static/  *.html    the web portal (FastAPI + vanilla JS, no build step)
+install.sh  uninstall.sh  deploy/                installation
+contrib/                                         database-dump hooks to copy into site/
+docs/                                            guides (start with docs/enablement.md)
+tests/                                           pytest suite; only ever touches temp folders
+```
+
 ## Status
 
-Version 1.0. Used nightly on a DGX Spark protecting ~2.4 TB across two drives. See [CHANGELOG.md](CHANGELOG.md).
+Version 1.1. Used nightly on a DGX Spark protecting about 2.4 TB across two drives. See [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 

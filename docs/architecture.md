@@ -139,7 +139,10 @@ Designed to run **from the backup drive itself** on a new machine, so recovery d
 | `recover.sh` | Guided restore onto a new machine |
 | `dr-drill.sh` | Non-destructive restore test |
 | `notify.py` | Email and webhook notifications (shared by the scripts and the portal) |
-| `app.py`, `index.html` | Backup Manager portal |
-| `insights.py`, `insights.html` | Storage Insights page |
+| `app.py` | Portal: job runner and API endpoints |
+| `portal/models.py`, `portal/schedule.py`, `portal/security.py` | Request and job models; schedule and the one crontab line the portal owns; host, token and cross-site checks |
+| `index.html`, `static/portal.{css,js}` | Backup Manager page (no build step) |
+| `insights.py`, `insights.html`, `static/insights.{css,js}` | Storage Insights page |
+| `install.sh`, `uninstall.sh`, `deploy/` | Guided installation, removal, systemd unit template |
 | `contrib/` | Site-specific pre-backup hooks (database dumps), as examples |
 | `bench/` | Storage benchmark (fio) and report builders |

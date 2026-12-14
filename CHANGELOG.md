@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.1.0 (2026-12-14)
+
+### Easier to deploy
+- `install.sh` asks which drive holds the backups and what to protect, writes and validates `config.json`, checks the drive, and starts the portal. Unattended with `--backup-dst`, `--source name=path`, `--yes`; `--no-service` for machines without a systemd user session.
+- `uninstall.sh` removes the service and the appliance's cron lines; backups and settings are left alone.
+- `config.json` is validated before every backup and by `backup.sh --check` / `tiers.py validate`: unknown keys (typos), a tier that contains or sits inside the backup folder, invalid names, retention values and bandwidth limits.
+- `/api/health` reports the version.
+
+### Code
+- The portal's self-contained parts moved into a `portal/` package (models, schedule/crontab, request security); `app.py` keeps the job runner and endpoints.
+- The pages' CSS and JavaScript moved into `static/`; the portal no longer loads fonts from Google (no outside requests).
+- Removed unused endpoints (`/api/config/drives`, `/api/drives`, `/api/cron`).
+- Snapshot names, dates and sizes no longer wrap in the table.
+- Tests for `copper.sh` (local restic repository) and config validation: 42 tests.
+
+### Project
+- Issue forms, pull request template, Dependabot, `.editorconfig`, optional pre-commit hooks, README badges and screenshots.
+
 ## 1.0.0 (2026-12-14)
 
 First release prepared for public use.

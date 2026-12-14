@@ -26,3 +26,4 @@ copper.log
 bench/results/
 bench/report/
 bench/page/data/
+crontab.before-uninstall.txt

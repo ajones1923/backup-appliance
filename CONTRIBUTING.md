@@ -8,6 +8,7 @@ Thanks for helping. This project protects people's only copies of their data, so
 make dev        # venv/ with pytest, httpx, ruff
 make test       # runs only against temp folders; never touches real drives, crontab or config
 make lint       # ruff + shellcheck
+pre-commit install   # optional: run ruff, shellcheck and whitespace checks on each commit
 ```
 
 ## Rules for Changes

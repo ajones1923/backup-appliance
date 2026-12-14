@@ -147,7 +147,7 @@ Every lab is safe: nothing in it changes your live files unless the lab says so.
 
 ### Lab 5: Prove the Backups Restore (10 min)
 ```bash
-cd ~/projects/backup-appliance
+cd ~/backup-appliance        # the folder you installed it in
 ./dr-drill.sh
 ```
 Read each line. It restores a random sample of files into a temporary folder and checks them byte for byte. It ends with **DR drill PASSED**.

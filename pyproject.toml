@@ -1,13 +1,14 @@
 [project]
 name = "backup-appliance"
-version = "1.0.0"
+version = "1.1.0"
 description = "Tiered rsync snapshot backups with a web portal, encrypted offsite copies and guided recovery, built for the NVIDIA DGX Spark"
 requires-python = ">=3.10"
 license = "Apache-2.0"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-q"
+addopts = "-ra"
+filterwarnings = ["ignore:The anyio.abc.BlockingPortal alias is deprecated:DeprecationWarning"]
 
 [tool.ruff]
 line-length = 120
