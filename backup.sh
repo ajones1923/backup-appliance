@@ -1,271 +1,170 @@
 #!/bin/bash
-# Backup /home/adam/projects to external drive with 30-day retention
-# Uses rsync with hard links — only changed files use extra space
+# Nightly backup of the storage tiers onto the Silver tier (Seagate 8 TB HDD).
+#
+#   Platinum  /home/adam                 internal 4 TB NVMe
+#   Gold      /mnt/external/micron-x10   Micron X10 4 TB external SSD
+#
+# Each run writes ONE snapshot holding a folder per tier:
+#   <dst>/<date>/platinum/   <dst>/<date>/gold/   <dst>/<date>/_system/crontab.txt
+# Unchanged files are hard links into the newest earlier snapshot of the same tier,
+# so only changes use space. Tier list: config.json "sources", defaults in tiers.py.
+# Retention: retention.py (free-space guard before the copy, age policy after it).
+#
+# Exit codes: 0 ok · rsync's code if a tier finished with warnings · 3 a tier was
+# skipped (e.g. Gold unplugged) · 1 setup error. Non-zero sends a notification.
 set -uo pipefail
 
-BACKUP_SRC="/home/adam/projects/"
 BACKUP_DST="${1:-/mnt/external/dgx1-backup}"
+SCRIPT_DIR="$(dirname "$(readlink -f "$0")")"
+CONFIG="${BACKUP_CONFIG:-$SCRIPT_DIR/config.json}"
 DATE=$(date +%Y-%m-%d_%H-%M-%S)
 LATEST="$BACKUP_DST/latest"
 SNAPSHOT="$BACKUP_DST/$DATE"
 LOG="$BACKUP_DST/backup.log"
-RETENTION_DAYS=30  # default, overridden by config
 LOCKFILE="$BACKUP_DST/.backup.lock"
-SCRIPT_DIR="$(dirname "$(readlink -f "$0")")"
 
-# Check drive is mounted
-if ! mountpoint -q "$BACKUP_DST"; then
-    echo "$(date): ERROR - $BACKUP_DST is not mounted" >> "$LOG"
+log() { echo "$(date): $*" >> "$LOG"; }
+notify() { python3 "$SCRIPT_DIR/notify.py" "$CONFIG" "$1" "$2" 2>/dev/null; }
+
+# The Silver drive must be mounted, or we would fill the root disk instead.
+# ($LOG lives on the drive, so report on stderr and by notification.)
+if [ "${BACKUP_SKIP_MOUNT_CHECK:-0}" != "1" ] && ! mountpoint -q "$BACKUP_DST"; then
+    echo "$(date): ERROR - $BACKUP_DST is not mounted" >&2
+    notify "Backup Failed" "Backup drive $BACKUP_DST is not mounted; no snapshot was taken."
     exit 1
 fi
 
-# Prevent overlapping runs using flock
+# Prevent overlapping runs
 exec 200>"$LOCKFILE"
 if ! flock -n 200; then
-    echo "$(date): SKIPPED - Another backup is already running" >> "$LOG"
+    log "SKIPPED - Another backup is already running"
     exit 0
 fi
 
-# Clean up partial snapshot on interruption
+# Remove a partial snapshot if interrupted
 cleanup() {
-    echo "$(date): INTERRUPTED - Cleaning up $SNAPSHOT" >> "$LOG"
+    log "INTERRUPTED - Cleaning up $SNAPSHOT"
     rm -rf "$SNAPSHOT"
     exit 130
 }
 trap cleanup TERM INT
 
-# Read exclude patterns from portal config
-EXCLUDE_FILE="$SCRIPT_DIR/config.json"
+# Exclude patterns (anchored to each tier's root when they start with /)
 EXCLUDE_ARGS=()
-if [ -f "$EXCLUDE_FILE" ]; then
-    while IFS= read -r pattern; do
-        [ -n "$pattern" ] && EXCLUDE_ARGS+=(--exclude="$pattern")
-    done < <(python3 -c "
+while IFS= read -r pattern; do
+    [ -n "$pattern" ] && EXCLUDE_ARGS+=(--exclude="$pattern")
+done < <(python3 -c "
 import json, sys
 try:
-    cfg = json.load(open(sys.argv[1]))
-    for p in cfg.get('excludes', []):
+    for p in json.load(open(sys.argv[1])).get('excludes', []):
         print(p)
-except: pass
-" "$EXCLUDE_FILE" 2>/dev/null)
-fi
+except Exception:
+    pass
+" "$CONFIG" 2>/dev/null)
 
-# Read bandwidth limit from environment or config
+# Bandwidth limit from environment (portal) or config
 BWLIMIT_ARGS=()
-if [ -n "${BWLIMIT:-}" ]; then
-    BWLIMIT_ARGS=(--bwlimit="$BWLIMIT")
-elif [ -f "$EXCLUDE_FILE" ]; then
-    BWLIMIT_VAL=$(python3 -c "
+BWLIMIT_VAL="${BWLIMIT:-$(python3 -c "
 import json, sys
 try:
-    cfg = json.load(open(sys.argv[1]))
-    v = cfg.get('bwlimit')
+    v = json.load(open(sys.argv[1])).get('bwlimit')
     if v: print(v)
-except: pass
-" "$EXCLUDE_FILE" 2>/dev/null)
-    if [ -n "$BWLIMIT_VAL" ]; then
-        BWLIMIT_ARGS=(--bwlimit="$BWLIMIT_VAL")
+except Exception:
+    pass
+" "$CONFIG" 2>/dev/null)}"
+[ -n "$BWLIMIT_VAL" ] && BWLIMIT_ARGS=(--bwlimit="$BWLIMIT_VAL")
+
+log "Backup started -> $SNAPSHOT"
+
+# Free-space guard: make room BEFORE copying, never by deleting the newest snapshot.
+python3 "$SCRIPT_DIR/retention.py" space "$BACKUP_DST" "$CONFIG" >> "$LOG" 2>&1
+
+if ! mkdir -p "$SNAPSHOT"; then
+    log "ERROR - Cannot create $SNAPSHOT"
+    exit 1
+fi
+: > "$SNAPSHOT/.changes.txt"
+
+FINAL=0
+LAYOUT_ROWS=""
+while IFS=$'\t' read -r name src mnt; do
+    [ -n "$name" ] || continue
+    if [ -n "$mnt" ] && [ "${BACKUP_SKIP_MOUNT_CHECK:-0}" != "1" ] && ! mountpoint -q "$mnt"; then
+        log "ERROR - $name: $mnt is not mounted, tier skipped"
+        LAYOUT_ROWS+="$name"$'\t'"$src"$'\t'"skipped"$'\t'"-"$'\n'
+        [ "$FINAL" -eq 0 ] && FINAL=3
+        continue
+    fi
+    if [ ! -d "$src" ]; then
+        log "ERROR - $name: source $src does not exist, tier skipped"
+        LAYOUT_ROWS+="$name"$'\t'"$src"$'\t'"skipped"$'\t'"-"$'\n'
+        [ "$FINAL" -eq 0 ] && FINAL=3
+        continue
+    fi
+
+    # Hard-link against the newest earlier snapshot that has this tier, so a night
+    # where Gold was unplugged does not force a full re-copy of Gold the next night.
+    PREV=$(ls -1d "$BACKUP_DST"/20*/"$name" 2>/dev/null | sort | tail -1)
+    LINK_ARGS=()
+    [ -n "$PREV" ] && LINK_ARGS=(--link-dest="$PREV")
+    log "$name: $src/ -> $SNAPSHOT/$name/ (link-dest: ${PREV:-none, full copy})"
+
+    # -x: stay on the tier's own filesystem. Progress goes to stdout (portal + log);
+    # the itemized changes are tagged with the tier name and appended to .changes.txt.
+    { rsync -a -x --info=progress2 --no-inc-recursive --itemize-changes \
+          "${LINK_ARGS[@]}" "${EXCLUDE_ARGS[@]}" "${BWLIMIT_ARGS[@]}" \
+          "$src/" "$SNAPSHOT/$name/" 2>&1 \
+        | tee /dev/fd/3 \
+        | tr '\r' '\n' \
+        | grep -aE '^([<>ch.][fdLDS]|\*deleting)' \
+        | sed -E "s|^(.{11}) |\1 $name/|" >> "$SNAPSHOT/.changes.txt"; } 3>&1
+    rc=${PIPESTATUS[0]}
+
+    case "$rc" in
+        0|24) status=ok ;;        # 24 = files vanished mid-copy: normal for live data
+        *)    status=warning; FINAL=$rc
+              log "WARN - $name: rsync exited $rc (some files were not copied; see errors above)" ;;
+    esac
+    LAYOUT_ROWS+="$name"$'\t'"$src"$'\t'"$status"$'\t'"$rc"$'\n'
+done < <(python3 "$SCRIPT_DIR/tiers.py" list "$CONFIG")
+
+printf '%s' "$LAYOUT_ROWS" | python3 "$SCRIPT_DIR/tiers.py" write-layout "$SNAPSHOT"
+
+# Machine state that is not a file in a tier
+mkdir -p "$SNAPSHOT/_system"
+crontab -l > "$SNAPSHOT/_system/crontab.txt" 2>/dev/null || true
+
+# Prove the irreplaceable part (Claude memory) actually landed
+MEM="$SNAPSHOT/platinum/.claude/projects/-home-adam/memory"
+if [ -d "$SNAPSHOT/platinum" ]; then
+    if [ -d "$MEM" ] && [ "$(ls -1 "$MEM"/*.md 2>/dev/null | wc -l)" -gt 0 ]; then
+        log "platinum: Claude memory captured ($(ls -1 "$MEM"/*.md | wc -l) files)"
+    else
+        log "ERROR - Claude memory directory NOT captured in platinum"
     fi
 fi
 
-echo "$(date): Backup started -> $SNAPSHOT" >> "$LOG"
+python3 "$SCRIPT_DIR/tiers.py" summarize "$SNAPSHOT" 2>>"$LOG"
 
-# Create snapshot directory so .changes.txt redirect works
-if ! mkdir -p "$SNAPSHOT"; then
-    echo "$(date): ERROR - Cannot create $SNAPSHOT" >> "$LOG"
-    exit 1
-fi
-
-# Create snapshot using hard links to previous backup
-if [ -d "$LATEST" ]; then
-    rsync -a --delete --info=progress2 --no-inc-recursive --itemize-changes \
-        --link-dest="$LATEST" "${EXCLUDE_ARGS[@]}" "${BWLIMIT_ARGS[@]}" "$BACKUP_SRC" "$SNAPSHOT" \
-        2>&1 | tee >(grep '^[<>ch.][fdLDS]' > "$SNAPSHOT/.changes.txt")
-    RSYNC_EXIT=${PIPESTATUS[0]}
-else
-    rsync -a --info=progress2 --no-inc-recursive "${EXCLUDE_ARGS[@]}" "${BWLIMIT_ARGS[@]}" "$BACKUP_SRC" "$SNAPSHOT" \
-        2>&1 | tee >(true)
-    RSYNC_EXIT=${PIPESTATUS[0]}
-    # First backup: all files are new
-    find "$SNAPSHOT" -type f | sed "s|$SNAPSHOT/||" > "$SNAPSHOT/.changes.txt"
-fi
-
-# ---------------------------------------------------------------------------
-# Extra sources outside /home/adam/projects (added 2026-08-22).
-#
-# BACKUP_SRC covers the projects tree only, so machine state that is small but
-# genuinely irreplaceable was being missed: the Claude memory directory (the
-# accumulated project knowledge), the crontab, and the systemd user units.
-# They land under _system/ inside the snapshot so they never collide with a project.
-# ---------------------------------------------------------------------------
-SYS_DEST="$SNAPSHOT/_system"
-mkdir -p "$SYS_DEST"
-for src in "/home/adam/.claude" "/home/adam/.config/systemd/user"; do
-    [ -e "$src" ] || continue
-    name=$(basename "$src")
-    rsync -a --exclude='**/shell-snapshots' --exclude='**/todos' \
-          "$src/" "$SYS_DEST/$name/" >/dev/null 2>&1 \
-      || echo "$(date): WARN - extra source failed: $src" >> "$LOG"
-done
-crontab -l > "$SYS_DEST/crontab.txt" 2>/dev/null || true
-
-# Prove the irreplaceable part actually landed, rather than assuming it did.
-MEM="$SYS_DEST/.claude/projects/-home-adam/memory"
-if [ -d "$MEM" ] && [ "$(ls -1 "$MEM"/*.md 2>/dev/null | wc -l)" -gt 0 ]; then
-    echo "$(date): _system captured ($(ls -1 "$MEM"/*.md | wc -l) memory files)" >> "$LOG"
-else
-    echo "$(date): ERROR - memory directory NOT captured in _system" >> "$LOG"
-fi
-
-# Generate change summary as JSON
-if [ -f "$SNAPSHOT/.changes.txt" ]; then
-    python3 -c "
-import json, os, sys
-from collections import defaultdict
-from pathlib import Path
-
-snapshot_dir = sys.argv[1]
-changes_file = sys.argv[2]
-
-changes = {'added': [], 'modified': [], 'deleted': []}
-dir_counts = defaultdict(lambda: {'added': 0, 'modified': 0, 'deleted': 0, 'bytes': 0})
-
-for line in open(changes_file):
-    line = line.strip()
-    if not line:
-        continue
-    # itemize-changes format: YXcstpoguax path
-    if len(line) > 12 and line[0] in '<>ch.' and line[1] in 'fdLDS':
-        action = line[:11]
-        path = line[12:] if len(line) > 12 else ''
-        kind = line[1]
-    else:
-        # plain path (first backup)
-        path = line
-        action = '>f+++++++++'
-        kind = 'f'
-
-    if not path or path.startswith('.changes'):
-        continue
-
-    parts = Path(path).parts
-    top_dir = parts[0] if parts else '.'
-
-    if '*deleting' in action:
-        changes['deleted'].append(path)
-        dir_counts[top_dir]['deleted'] += 1
-    elif action[0] == '>' or '+' in action:
-        changes['added'].append(path)
-        dir_counts[top_dir]['added'] += 1
-        fpath = os.path.join(snapshot_dir, path)
-        if os.path.isfile(fpath):
-            try:
-                dir_counts[top_dir]['bytes'] += os.path.getsize(fpath)
-            except OSError:
-                pass
-    else:
-        changes['modified'].append(path)
-        dir_counts[top_dir]['modified'] += 1
-        fpath = os.path.join(snapshot_dir, path)
-        if os.path.isfile(fpath):
-            try:
-                dir_counts[top_dir]['bytes'] += os.path.getsize(fpath)
-            except OSError:
-                pass
-
-summary = {
-    'total_added': len(changes['added']),
-    'total_modified': len(changes['modified']),
-    'total_deleted': len(changes['deleted']),
-    'total_changed': len(changes['added']) + len(changes['modified']) + len(changes['deleted']),
-    'directories': dict(dir_counts),
-}
-json.dump(summary, open(os.path.join(snapshot_dir, '.changes.json'), 'w'), indent=2)
-" "$SNAPSHOT" "$SNAPSHOT/.changes.txt" 2>/dev/null
-fi
-
-# Disable trap after successful rsync (don't clean up on exit anymore)
 trap - TERM INT
 
-# Update latest symlink only if snapshot has content
-if [ -d "$SNAPSHOT" ] && [ "$(find "$SNAPSHOT" -maxdepth 1 -not -name '.*' | head -2)" ]; then
+# Point `latest` here only if at least one tier has content
+if [ -n "$(find "$SNAPSHOT" -mindepth 2 -maxdepth 2 -not -path "$SNAPSHOT/_system/*" 2>/dev/null | head -1)" ]; then
     rm -f "$LATEST"
     ln -s "$SNAPSHOT" "$LATEST"
 else
-    echo "$(date): WARNING - Snapshot $SNAPSHOT is empty, not updating latest symlink" >> "$LOG"
-    rmdir "$SNAPSHOT" 2>/dev/null
+    log "WARNING - Snapshot $SNAPSHOT has no tier content, removing it"
+    rm -rf "$SNAPSHOT"
 fi
 
-# Apply retention policy.
-# Pruning is keyed off each snapshot's NAME date (not directory mtime, which
-# rsync/retention churn keeps bumping). Before removing a tree we force it
-# writable: rsync -a preserves read-only source modes, and read-only dirs were
-# previously blocking deletion (causing snapshots to accumulate forever).
-python3 -c "
-import json, sys, os, re, shutil, stat
-from datetime import datetime
-from pathlib import Path
+# Age-based retention (never removes pinned, `latest`, or this snapshot)
+python3 "$SCRIPT_DIR/retention.py" age "$BACKUP_DST" "$CONFIG" "$DATE" >> "$LOG" 2>&1
 
-dst, cfg_file = sys.argv[1], sys.argv[2]
-try:
-    cfg = json.load(open(cfg_file))
-except Exception:
-    cfg = {}
-pinned = set(cfg.get('pinned_snapshots', []))
-ret = cfg.get('retention', {})
-mode = ret.get('mode', 'simple')
-keep_days = int(ret.get('keep_days', 30))
-t = ret.get('tiered', {})
-all_d = int(t.get('all_days', 7))
-weekly_d = int(t.get('weekly_days', 30))
-monthly_d = int(t.get('monthly_days', 365))
-pat = re.compile(r'^(pre-restore-)?\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}$')
-now = datetime.now()
-
-def force_rm(path):
-    # Make the whole tree writable so rmtree can remove read-only entries.
-    for root, dirs, files in os.walk(path):
-        for name in [root] + [os.path.join(root, d) for d in dirs]:
-            try:
-                os.chmod(name, os.stat(name).st_mode | stat.S_IWUSR | stat.S_IXUSR)
-            except OSError:
-                pass
-    def onerror(func, p, exc):
-        try:
-            os.chmod(p, stat.S_IRWXU)
-            func(p)
-        except OSError:
-            pass
-    shutil.rmtree(str(path), onerror=onerror)
-
-for d in sorted(Path(dst).iterdir()):
-    if not d.is_dir() or not pat.match(d.name): continue
-    if d.name in pinned: continue
-    name = d.name.replace('pre-restore-', '')
-    try:
-        dt = datetime.strptime(name, '%Y-%m-%d_%H-%M-%S')
-    except ValueError:
-        continue
-    age = (now - dt).days
-    if mode == 'tiered':
-        if age <= all_d: continue
-        if age <= weekly_d:
-            if dt.weekday() == 6: continue   # keep Sundays
-        elif age <= monthly_d:
-            if dt.day == 1: continue         # keep 1st of month
-        # older than monthly -> delete
-    else:
-        if age <= keep_days: continue
-    force_rm(d)
-" "$BACKUP_DST" "$EXCLUDE_FILE" 2>/dev/null
-
-if [ "$RSYNC_EXIT" -eq 0 ]; then
-    echo "$(date): Backup completed -> $SNAPSHOT" >> "$LOG"
+if [ "$FINAL" -eq 0 ]; then
+    log "Backup completed -> $SNAPSHOT"
 else
-    echo "$(date): Backup finished with warnings (exit $RSYNC_EXIT) -> $SNAPSHOT" >> "$LOG"
-    # Send failure notification via the shared helper (same logic as the portal).
-    python3 "$SCRIPT_DIR/notify.py" "$EXCLUDE_FILE" "Backup Failed" \
-        "Backup exited with code $RSYNC_EXIT." 2>/dev/null
+    log "Backup finished with warnings (exit $FINAL) -> $SNAPSHOT"
+    notify "Backup Failed" "Backup to $SNAPSHOT exited with code $FINAL. Check $LOG."
 fi
 
-exit "$RSYNC_EXIT"
+exit "$FINAL"

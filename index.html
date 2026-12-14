@@ -83,6 +83,19 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
 .protection-green .stat-value { color: var(--success); }
 .protection-amber .stat-value { color: var(--warning); }
 .protection-red .stat-value { color: var(--danger); }
+.silver-detail { font-size: 12px; color: var(--text-muted); margin: 0 0 10px; }
+.silver-bar { position: relative; display: flex; height: 10px; border-radius: 5px; overflow: hidden; background: var(--border); margin: 4px 0 6px; }
+.silver-bar > span { height: 100%; }
+.silver-bar .seg-used { background: var(--primary); }
+.silver-bar .seg-free { background: transparent; }
+.silver-bar .seg-reserve { background: repeating-linear-gradient(135deg, var(--warning) 0 3px, transparent 3px 6px); opacity: .7; }
+.silver-bar .mark-full { position: absolute; top: -2px; bottom: -2px; width: 2px; background: var(--text); }
+.silver-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.silver-legend i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
+.silver-issues { margin: 6px 0 0; padding-left: 18px; }
+.silver-issues li { margin: 2px 0; }
+.silver-issues li.critical { color: var(--danger); }
+.silver-issues li.warning { color: var(--warning); }
 .protection-none .stat-value { color: var(--text-muted); }
 
 /* Chart */
@@ -274,6 +287,7 @@ tr:last-child td { border-bottom: none; }
 <header>
   <h1>DGX Spark Backup Manager</h1>
   <div style="display:flex;align-items:center;gap:12px">
+    <a href="/insights" class="btn-outline" style="font-size:12px;padding:5px 12px;border:1px solid rgba(255,255,255,0.3);border-radius:6px;color:white;text-decoration:none">Storage Insights &rarr;</a>
     <button id="btn-dark" class="btn-outline" style="font-size:14px;padding:5px 10px;border-color:rgba(255,255,255,0.3);color:white;min-width:34px" onclick="toggleDark()">&#9789;</button>
     <button id="btn-eject" class="btn-outline" style="font-size:12px;padding:5px 12px;border-color:rgba(255,255,255,0.3);color:white" onclick="promptEject()">Safely Eject Drive</button>
     <div id="health-status"><span class="status-dot"></span> Checking...</div>
@@ -415,7 +429,7 @@ tr:last-child td { border-bottom: none; }
       <div class="stat-box">
         <div class="stat-label">Source Size</div>
         <div class="stat-value" id="idle-source">--</div>
-        <div class="stat-sub">projects/</div>
+        <div class="stat-sub" id="idle-source-sub">Platinum + Gold</div>
       </div>
       <div class="stat-box">
         <div class="stat-label">Backup Footprint</div>
@@ -441,6 +455,16 @@ tr:last-child td { border-bottom: none; }
         <div class="stat-value" id="idle-protection">--</div>
         <div class="stat-sub" id="idle-protection-sub"></div>
       </div>
+      <div class="stat-box" id="idle-silver-box">
+        <div class="stat-label">Silver Capacity</div>
+        <div class="stat-value" id="idle-silver">--</div>
+        <div class="stat-sub" id="idle-silver-sub"></div>
+      </div>
+    </div>
+    <div id="idle-silver-detail" class="silver-detail" style="display:none">
+      <div class="silver-bar" id="idle-silver-bar" role="img"></div>
+      <div class="silver-legend" id="idle-silver-legend"></div>
+      <ul class="silver-issues" id="idle-silver-issues"></ul>
     </div>
     <div id="idle-dedup" style="display:none;font-size:12px;color:var(--text-muted);padding:4px 0;margin-bottom:8px">
       <span style="font-weight:600;color:var(--text)" id="idle-dedup-ratio"></span>
@@ -754,6 +778,41 @@ function drawTrendChart(history) {
   }
 }
 
+// --- Silver free-space check ---
+function renderSilverCapacity(c) {
+  const box = document.getElementById('idle-silver-box');
+  const detail = document.getElementById('idle-silver-detail');
+  if (!c) { box.style.display = 'none'; detail.style.display = 'none'; return; }
+  box.style.display = '';
+  box.className = 'stat-box protection-' + ({ ok: 'green', warning: 'amber', critical: 'red' }[c.status] || 'green');
+  document.getElementById('idle-silver').textContent = c.label;
+  document.getElementById('idle-silver-sub').textContent = c.headroom <= 0 ? `Below the ${c.min_free_pct}% guard` :
+    c.days_to_guard != null ? `${c.headroom_human} before pruning · ~${Math.round(c.days_to_guard)}d`
+                            : `${c.headroom_human} before pruning`;
+  box.title = `History kept: ${c.history_days} of ${c.keep_days} days (${c.snapshot_count} snapshots)` +
+    (c.growth_per_day_human ? `\nRecent growth: ${c.growth_per_day_human}` : '');
+
+  const pct = (b) => Math.max(0, Math.min(100, b / c.total * 100));
+  const used = Math.max(0, 100 - c.free_pct), reserve = pct(c.reserve);  // used = not free (incl. any root-reserved blocks)
+  const free = Math.max(0, 100 - used - reserve);
+  const bar = document.getElementById('idle-silver-bar');
+  bar.innerHTML = `<span class="seg-used" style="width:${used}%"></span>` +
+    `<span class="seg-free" style="width:${free}%"></span>` +
+    `<span class="seg-reserve" style="width:${Math.min(reserve, 100 - used)}%"></span>` +
+    (c.full_copy > 0 ? `<span class="mark-full" style="left:calc(${pct(c.full_copy)}% - 1px)"></span>` : '');
+  bar.setAttribute('aria-label', `Silver: ${c.free_pct}% free; a full copy of the sources needs ${c.full_copy_human} of ${c.usable_human} usable`);
+  const srcs = c.sources.map(s => `${s.label} ${s.used_human}`).join(' + ');
+  document.getElementById('idle-silver-legend').innerHTML =
+    `<span><i style="background:var(--primary)"></i>Used ${escapeHtml(String(Math.round(used)))}%</span>` +
+    `<span><i style="background:var(--warning);opacity:.7"></i>Kept free (${c.min_free_pct}% guard)</span>` +
+    `<span><i style="background:var(--text);width:2px"></i>Full copy of sources (at most): ${escapeHtml(c.full_copy_human)}` +
+    (srcs ? ` (${escapeHtml(srcs)})` : '') + `, ${c.full_copy_pct ?? '?'}% of usable</span>` +
+    `<span>History: ${c.history_days} of ${c.keep_days} days</span>`;
+  document.getElementById('idle-silver-issues').innerHTML =
+    c.issues.map(i => `<li class="${i.level}">${escapeHtml(i.message)}</li>`).join('');
+  detail.style.display = 'block';
+}
+
 // --- Idle Dashboard ---
 async function loadIdleDashboard() {
   try {
@@ -762,6 +821,13 @@ async function loadIdleDashboard() {
     document.getElementById('idle-snapshots').textContent = d.total_snapshots;
     document.getElementById('idle-latest').textContent = d.latest_backup || 'None';
     document.getElementById('idle-source').textContent = d.source_size_human;
+    if (d.tiers) {
+      const sub = document.getElementById('idle-source-sub');
+      sub.textContent = d.tiers.map(t => t.available ? t.label : `${t.label} (unplugged)`).join(' + ');
+      sub.title = d.tiers.map(t => `${t.label}: ${t.path}` + (t.used_human ? ` (${t.used_human} used)` : '')
+        + (t.last_backup ? ` · last backup ${t.last_backup.status}` : '')).join('\n');
+      sub.style.color = d.tiers.some(t => !t.available) ? 'var(--danger, #dc2626)' : '';
+    }
     document.getElementById('idle-footprint').textContent = d.backup_footprint_human;
     document.getElementById('idle-footprint-sub').textContent = d.disk_percent + '% of drive';
 
@@ -790,6 +856,7 @@ async function loadIdleDashboard() {
     const protBox = document.getElementById('idle-protection-box');
     protBox.className = 'stat-box protection-' + d.protection_status;
     document.getElementById('idle-protection').textContent = d.protection_label;
+    renderSilverCapacity(d.silver);
     document.getElementById('idle-protection-sub').textContent =
       d.latest_backup && d.latest_backup !== 'N/A' ? d.latest_backup : '';
 
@@ -1581,23 +1648,31 @@ async function estimateBackup() {
 }
 
 // --- Restore ---
+const TIER_PATHS = { platinum: 'Platinum — /home/adam', gold: 'Gold — /mnt/external/micron-x10' };
 function promptRestore(name) {
-  pendingAction = () => doRestore(name);
+  const snap = snapshotList.find(s => s.name === name);
+  const snapTiers = (snap && snap.tiers) || [];
+  pendingAction = () => doRestore(name, snapTiers.length
+    ? snapTiers.filter(t => document.getElementById(`restore-tier-${t}`)?.checked) : null);
   document.getElementById('modal-title').textContent = 'Restore from snapshot?';
-  document.getElementById('modal-message').textContent =
-    `A safety snapshot of your current files will be created first. Then /home/adam/projects/ will be overwritten with the state from ${name}. You can undo by restoring from the pre-restore snapshot.`;
-  document.getElementById('modal-body').innerHTML = '';
+  document.getElementById('modal-message').textContent = snapTiers.length
+    ? `Choose the tiers to restore. A safety snapshot of each chosen tier is taken first; then it is overwritten with its state from ${name}. Excluded paths (live databases, caches) are left alone. Undo by restoring the pre-restore snapshot.`
+    : `This is a pre-tier snapshot of /home/adam/projects/. A safety snapshot is taken first; then /home/adam/projects/ is overwritten with the state from ${name}. Undo by restoring the pre-restore snapshot.`;
+  document.getElementById('modal-body').innerHTML = snapTiers.map(t =>
+    `<label style="display:block;margin:6px 0"><input type="checkbox" id="restore-tier-${t}" checked> ${TIER_PATHS[t] || t}</label>`
+  ).join('');
   document.getElementById('modal-confirm-btn').style.display = 'inline-block';
   document.getElementById('modal-confirm-btn').textContent = 'Restore';
   document.getElementById('modal-overlay').classList.add('visible');
 }
 
-async function doRestore(name) {
+async function doRestore(name, tiers) {
+  if (tiers && !tiers.length) { showToast('Select at least one tier', 'error'); return; }
   try {
     await api(`/api/restore/${name}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ confirm: true }),
+      body: JSON.stringify(tiers ? { confirm: true, tiers } : { confirm: true }),
     });
     showToast('Restore started (safety snapshot created)');
     checkJob();

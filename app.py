@@ -19,15 +19,22 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel
 
+import tiers
+
 # --- Configuration ---
+# The Silver tier (Seagate 8 TB HDD) holds snapshots of every source tier listed in
+# tiers.py (Platinum = /home/adam, Gold = Micron X10 SSD). BACKUP_DST / BACKUP_CONFIG
+# / BACKUP_SKIP_MOUNT_CHECK env overrides exist for tests only.
 HERE = Path(__file__).parent
-BACKUP_SRC = Path("/home/adam/projects/")
-BACKUP_DST = Path("/mnt/external/dgx1-backup")
+BACKUP_DST = Path(os.environ.get("BACKUP_DST", "/mnt/external/dgx1-backup"))
 BACKUP_SCRIPT = HERE / "backup.sh"
 BACKUP_LOG = BACKUP_DST / "backup.log"
 SNAPSHOT_PATTERN = re.compile(r"^(pre-restore-)?\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}$")
 PORT = 8580
-CONFIG_FILE = HERE / "config.json"
+CONFIG_FILE = Path(os.environ.get("BACKUP_CONFIG", str(HERE / "config.json")))
+_SKIP_MOUNT_CHECK = os.environ.get("BACKUP_SKIP_MOUNT_CHECK") == "1"
+# rsync exit codes that still mean "the copy is good": 0 ok, 24 files vanished mid-copy
+_RSYNC_OK = (0, 24)
 NOTES_FILE = BACKUP_DST / ".snapshot_notes.json"
 DISK_HISTORY_FILE = BACKUP_DST / ".disk_history.json"
 
@@ -40,6 +47,7 @@ RSYNC_PROGRESS_RE = re.compile(
 # --- Models ---
 class RestoreRequest(BaseModel):
     confirm: bool = False
+    tiers: list[str] | None = None  # None = every tier in the snapshot
 
 class NoteRequest(BaseModel):
     note: str
@@ -116,7 +124,7 @@ class ExternalJob:
     last_speed: float = 0.0  # bytes/sec
 
 _external_job: ExternalJob | None = None
-_external_lock = threading.Lock()
+_external_lock = threading.RLock()  # re-entrant: job_status holds it while calling _update_external_job
 _source_size_estimate: int = 0  # cached source size
 
 # --- Config helpers ---
@@ -199,11 +207,19 @@ def _get_source_size() -> int:
                 if val:
                     _source_size_estimate = val
                     return val
-    try:
-        usage = shutil.disk_usage(str(BACKUP_SRC))
-        _source_size_estimate = usage.used
-    except Exception:
-        _source_size_estimate = 1_400_000_000_000  # ~1.3TB fallback
+    # No measured snapshot yet: sum the used space of each source's filesystem
+    # (an over-estimate for Platinum, whose filesystem also holds the OS).
+    total, seen = 0, set()
+    for src in tiers.sources(_load_config()):
+        try:
+            dev = os.stat(src["path"]).st_dev
+            if dev in seen:
+                continue
+            seen.add(dev)
+            total += shutil.disk_usage(src["path"]).used
+        except OSError:
+            continue
+    _source_size_estimate = total or 3_000_000_000_000
     return _source_size_estimate
 
 # --- External rsync detection ---
@@ -228,9 +244,13 @@ def _detect_external_rsync() -> ExternalJob | None:
                 if str(BACKUP_DST) not in cmdline:
                     continue
                 for token in cmdline.split():
-                    if str(BACKUP_DST) in token and token != str(BACKUP_SRC):
-                        snap_path = Path(token.rstrip("/"))
-                        if SNAPSHOT_PATTERN.match(snap_path.name) and snap_path.exists():
+                    if token.startswith("-") or str(BACKUP_DST) not in token:
+                        continue
+                    p = Path(token.rstrip("/"))
+                    # <dst>/<snapshot>/ (legacy) or <dst>/<snapshot>/<tier>/ (tiered)
+                    for snap_path in (p, p.parent):
+                        if (snap_path.parent == BACKUP_DST and SNAPSHOT_PATTERN.match(snap_path.name)
+                                and snap_path.exists()):
                             return ExternalJob(
                                 pid=pid,
                                 snapshot_name=snap_path.name,
@@ -299,7 +319,48 @@ def _human_size(nbytes: int) -> str:
     return f"{nbytes:.1f} PB"
 
 def _drive_mounted() -> bool:
-    return os.path.ismount(str(BACKUP_DST))
+    return _SKIP_MOUNT_CHECK or os.path.ismount(str(BACKUP_DST))
+
+def _excludes() -> list[str]:
+    return list(_load_config().get("excludes", []))
+
+def _exclude_args() -> list[str]:
+    out = []
+    for p in _excludes():
+        out.extend(["--exclude", p])
+    return out
+
+def _snapshot_tiers(snap: Path, wanted: list[str] | None = None) -> list[dict]:
+    """Tiers stored in a snapshot: [{name, path (live source), dir (in snapshot)}]."""
+    found = tiers.snapshot_tiers(snap)
+    if wanted is not None:
+        unknown = set(wanted) - {t["name"] for t in found}
+        if unknown:
+            raise HTTPException(400, f"Snapshot has no tier(s): {', '.join(sorted(map(str, unknown)))}")
+        found = [t for t in found if t["name"] in wanted]
+    for t in found:
+        if not t["path"]:
+            raise HTTPException(500, f"Snapshot does not record a source path for tier {t['name']}")
+    return found
+
+def _split_tier_path(snap: Path, rel: str) -> tuple[dict, str]:
+    """Map a snapshot-relative path to (tier, path relative to that tier)."""
+    parts = Path(rel).parts
+    for t in tiers.snapshot_tiers(snap):
+        if t["name"] is None:                      # legacy: root = projects
+            return t, rel
+        if parts and parts[0] == t["name"]:
+            return t, str(Path(*parts[1:])) if len(parts) > 1 else ""
+    raise HTTPException(400, f"Path is not inside a tier folder: {rel}")
+
+def _source_for(snap: Path, file_in_snapshot: Path) -> Path | None:
+    """Live source path for a file inside a snapshot, or None (metadata, unknown tier)."""
+    rel = file_in_snapshot.relative_to(snap)
+    try:
+        t, inner = _split_tier_path(snap, str(rel))
+    except HTTPException:
+        return None
+    return Path(t["path"]) / inner if inner else None
 
 # --- Schedule / crontab helpers ---
 _CRON_MARKER = "# backup-portal-scheduler"
@@ -578,19 +639,29 @@ def _compute_size(name: str, path: Path):
         pass
 
 # --- Backup verification ---
+def _verify_candidates(snapshot_path: Path) -> list[tuple[Path, Path, str]]:
+    """(file in snapshot, live source file, display path) for every comparable file.
+
+    Hidden directories are skipped to keep the walk affordable; a file whose source
+    is gone (deleted since, or its tier unplugged) is not a candidate.
+    """
+    out = []
+    for t in tiers.snapshot_tiers(snapshot_path):
+        for root, dirs, files in os.walk(t["dir"]):
+            dirs[:] = [d for d in dirs if not d.startswith('.')
+                       and not (t["name"] is None and Path(root) == snapshot_path and d == "_system")]
+            for f in files:
+                if Path(root) == snapshot_path and f.startswith('.'):
+                    continue  # snapshot metadata (.changes.*, .layout.json, ...)
+                full = Path(root) / f
+                src = Path(t["path"]) / full.relative_to(t["dir"])
+                if src.is_file():
+                    out.append((full, src, str(full.relative_to(snapshot_path))))
+    return out
+
 def _verify_snapshot(snapshot_path: Path, num_files: int = 20) -> dict:
     """Spot-check random files by comparing SHA-256 checksums."""
-    all_files = []
-    for root, dirs, files in os.walk(snapshot_path):
-        dirs[:] = [d for d in dirs if not d.startswith('.')]
-        for f in files:
-            if f.startswith('.changes') or f.startswith('.pre_restore') or f.startswith('.verification'):
-                continue
-            full = Path(root) / f
-            rel = full.relative_to(snapshot_path)
-            src = BACKUP_SRC / rel
-            if src.exists() and src.is_file():
-                all_files.append((full, src, str(rel)))
+    all_files = _verify_candidates(snapshot_path)
 
     if not all_files:
         return {"checked": 0, "passed": 0, "failed": 0, "errors": [], "status": "no_files"}
@@ -626,8 +697,16 @@ def _verify_snapshot(snapshot_path: Path, num_files: int = 20) -> dict:
 def _get_smart_data() -> dict | None:
     """Get SMART data from the external drive."""
     try:
+        # Drive letters move when USB drives are replugged: resolve the disk behind the mount.
+        src = subprocess.run(["findmnt", "-no", "SOURCE", str(BACKUP_DST)],
+                             capture_output=True, text=True, timeout=5).stdout.strip()
+        if not src:
+            return None
+        disk = subprocess.run(["lsblk", "-no", "PKNAME", src],
+                              capture_output=True, text=True, timeout=5).stdout.strip()
+        device = f"/dev/{disk}" if disk else src
         result = subprocess.run(
-            ["sudo", "-n", "/usr/sbin/smartctl", "-a", "/dev/sda"],
+            ["sudo", "-n", "/usr/sbin/smartctl", "-a", device],
             capture_output=True, text=True, timeout=10
         )
         if result.returncode > 2:
@@ -662,12 +741,193 @@ def _get_smart_data() -> dict | None:
     except Exception:
         return None
 
+# --- Tier helpers ---
+def _tier_available(src: dict) -> bool:
+    if not Path(src["path"]).is_dir():
+        return False
+    return _SKIP_MOUNT_CHECK or not src.get("mount") or os.path.ismount(src["mount"])
+
+def _newest_tier_dir(tier_name: str, exclude: Path | None = None) -> Path | None:
+    """Newest regular snapshot that contains this tier (for --link-dest / estimates)."""
+    best = None
+    for e in BACKUP_DST.iterdir():
+        if (e.is_dir() and not e.is_symlink() and e.name[:2] == "20"
+                and SNAPSHOT_PATTERN.match(e.name) and e != exclude and (e / tier_name).is_dir()):
+            if best is None or e.name > best.name:
+                best = e
+    return best / tier_name if best else None
+
+def _tiers_status() -> list[dict]:
+    latest = BACKUP_DST / "latest"
+    last = {}
+    if _drive_mounted() and latest.is_symlink():
+        last = (tiers.read_layout(latest.resolve()) or {}).get("tiers", {})
+    out = []
+    for src in tiers.sources(_load_config()):
+        avail = _tier_available(src)
+        row = {**src, "available": avail, "last_backup": last.get(src["name"])}
+        if avail:
+            u = shutil.disk_usage(src["path"])
+            row.update(total=u.total, used=u.used, free=u.free,
+                       used_human=_human_size(u.used), total_human=_human_size(u.total))
+        out.append(row)
+    return out
+
+def _silver_capacity() -> dict:
+    """Will Silver keep holding Platinum + Gold with the history the age policy promises?
+
+    Checks, worst first:
+      - free space below the retention guard (the next backup deletes history first)
+      - a full copy of the sources no longer fits above the guard
+      - the guard deleted snapshots recently (history is shorter than keep_days)
+      - a full copy uses most of the usable space, or recent growth reaches the guard soon
+    The full-copy figure is the sources' used space: an upper bound, since excludes are not subtracted.
+    """
+    cfg = _load_config()
+    ret = {**_DEFAULT_RETENTION, **cfg.get("retention", {})}
+    min_free = float(ret.get("min_free_pct", 10))
+    keep_days = int(ret.get("keep_days", 30)) if ret.get("mode", "simple") == "simple" \
+        else int(ret.get("tiered", {}).get("monthly_days", 365))
+    u = shutil.disk_usage(str(BACKUP_DST))
+    reserve = int(u.total * min_free / 100)
+    usable = u.total - reserve            # what backups may fill before the guard starts deleting
+    headroom = u.free - reserve           # room left before the guard starts deleting
+    free_pct = u.free / u.total * 100 if u.total else 100.0
+
+    srcs, unplugged = [], []
+    for t in _tiers_status():
+        if t.get("available") and t.get("used") is not None:
+            srcs.append({"label": t["label"], "used": t["used"], "used_human": _human_size(t["used"])})
+        else:
+            unplugged.append(t["label"])
+    full_copy = sum(s["used"] for s in srcs)
+    full_copy_pct = round(full_copy / usable * 100, 1) if usable > 0 else None
+
+    # Growth of Silver's used space over the last 14 days of history (pruning dips ignored)
+    growth_per_day = None
+    days_to_guard = None
+    cutoff = datetime.now() - timedelta(days=14)
+    hist = []
+    for h in _load_disk_history():
+        try:
+            ts = datetime.fromisoformat(h["timestamp"])
+        except (KeyError, ValueError):
+            continue
+        if ts >= cutoff:
+            hist.append((ts, h["used"]))
+    if len(hist) >= 2:
+        span_days = (hist[-1][0] - hist[0][0]).total_seconds() / 86400
+        if span_days >= 1:
+            grew = sum(max(0, b[1] - a[1]) for a, b in zip(hist, hist[1:]))
+            growth_per_day = int(grew / span_days)
+            if growth_per_day > 0:
+                days_to_guard = max(0, round(headroom / growth_per_day, 1))
+
+    # History depth and recent pruning by the free-space guard
+    snaps = []
+    pinned = set(cfg.get("pinned_snapshots", []))
+    for e in BACKUP_DST.iterdir():
+        m = SNAPSHOT_PATTERN.match(e.name)
+        if m and e.is_dir() and not e.is_symlink() and e.name not in pinned:
+            try:
+                snaps.append(datetime.strptime(e.name.removeprefix("pre-restore-"), "%Y-%m-%d_%H-%M-%S"))
+            except ValueError:
+                pass
+    history_days = round((datetime.now() - min(snaps)).total_seconds() / 86400, 1) if snaps else 0
+    events = []
+    ef = BACKUP_DST / ".retention-events.json"
+    if ef.exists():
+        try:
+            events = json.loads(ef.read_text())
+        except Exception:
+            events = []
+    recent = []
+    for ev in events:
+        try:
+            if datetime.fromisoformat(ev["time"]).replace(tzinfo=None) >= datetime.now() - timedelta(days=30):
+                recent.append(ev)
+        except (KeyError, ValueError):
+            continue
+    last_prune = recent[-1] if recent else None
+
+    issues = []  # (level, message)
+    if free_pct < min_free:
+        issues.append(("critical", f"Only {free_pct:.1f}% free, below the {min_free:g}% guard. "
+                                   "The next backup deletes the oldest snapshots first."))
+    if usable > 0 and full_copy > usable:
+        issues.append(("critical", f"A full copy of the sources (up to {_human_size(full_copy)}) may no longer fit in the "
+                                   f"{_human_size(usable)} usable above the guard."))
+    if last_prune:
+        n = sum(len(ev.get("removed", [])) for ev in recent)
+        issues.append(("warning", f"The free-space guard deleted {n} snapshot{'s' if n != 1 else ''} in the last "
+                                  f"30 days (last on {last_prune['time'][:10]}), so history is shorter than "
+                                  f"{keep_days} days."))
+    if full_copy_pct is not None and 80 <= full_copy_pct <= 100:
+        issues.append(("warning", f"A full copy of the sources needs up to {full_copy_pct:.0f}% of the usable space, "
+                                  "leaving little room for history."))
+    if days_to_guard is not None and days_to_guard < 14 and free_pct >= min_free:
+        issues.append(("warning", f"At the recent growth of {_human_size(growth_per_day)}/day, the guard starts "
+                                  f"deleting history in about {days_to_guard:g} days."))
+    if unplugged:
+        issues.append(("info", f"{' and '.join(unplugged)} not plugged in, so the full-copy figure leaves "
+                               f"{'it' if len(unplugged) == 1 else 'them'} out."))
+    levels = [lvl for lvl, _ in issues]
+    status = "critical" if "critical" in levels else "warning" if "warning" in levels else "ok"
+    return {
+        "status": status,
+        "label": {"ok": "Healthy", "warning": "Watch", "critical": "Low"}[status],
+        "issues": [{"level": lvl, "message": msg} for lvl, msg in issues],
+        "total": u.total, "used": u.used, "free": u.free, "free_pct": round(free_pct, 1),
+        "min_free_pct": min_free, "reserve": reserve, "usable": usable,
+        "headroom": headroom, "headroom_human": _human_size(max(0, headroom)),
+        "usable_human": _human_size(usable), "free_human": _human_size(u.free),
+        "full_copy": full_copy, "full_copy_human": _human_size(full_copy), "full_copy_pct": full_copy_pct,
+        "sources": srcs, "unplugged": unplugged,
+        "growth_per_day": growth_per_day,
+        "growth_per_day_human": _human_size(growth_per_day) + "/day" if growth_per_day else None,
+        "days_to_guard": days_to_guard,
+        "keep_days": keep_days, "history_days": history_days, "snapshot_count": len(snaps),
+        "last_prune": last_prune, "prunes_30d": len(recent),
+    }
+
+def _steps_script(steps: list[tuple[str, list[str]]]) -> list[str]:
+    """bash command running each (label, argv) in order; stops at the first real failure."""
+    import shlex
+    lines = ["set -uo pipefail", "worst=0"]
+    for label, argv in steps:
+        lines += [
+            f"echo {shlex.quote(label)}",
+            " ".join(shlex.quote(a) for a in argv),
+            "rc=$?",
+            'if [ "$rc" -ne 0 ] && [ "$rc" -ne 24 ]; then echo "FAILED (rsync exit $rc)"; exit "$rc"; fi',
+        ]
+    lines.append('echo "Done."')
+    return ["/bin/bash", "-c", "\n".join(lines)]
+
+def _ensure_idle():
+    if _current_job and _current_job.process.poll() is None:
+        raise HTTPException(409, f"A {_current_job.job_type} is already running")
+    if _detect_external_rsync():
+        raise HTTPException(409, "An external backup is running")
+
 # --- App ---
 app = FastAPI(title="DGX Spark Backup Portal")
 
 @app.get("/")
 def serve_frontend():
     return FileResponse(HERE / "index.html", headers={"Cache-Control": "no-cache"})
+
+# --- Storage insights (live I/O, capacity history, space map, backup history) ---
+import insights  # noqa: E402
+app.include_router(insights.router)
+
+@app.on_event("startup")
+def _start_insights():
+    insights.start()
+
+@app.get("/insights")
+def serve_insights():
+    return FileResponse(HERE / "insights.html", headers={"Cache-Control": "no-cache"})
 
 @app.get("/api/health")
 def health():
@@ -717,6 +977,18 @@ def disk_usage():
         "used_human": _human_size(usage.used),
         "free_human": _human_size(usage.free),
     }
+
+@app.get("/api/tiers")
+def tiers_status():
+    """Platinum/Gold sources: availability, usage, and how the latest backup went."""
+    return _tiers_status()
+
+@app.get("/api/silver-capacity")
+def silver_capacity():
+    """Silver free-space check: room for a full copy of Platinum + Gold plus the promised history."""
+    if not _drive_mounted():
+        raise HTTPException(503, "Backup drive is not mounted")
+    return _silver_capacity()
 
 @app.get("/api/disk/history")
 def disk_history():
@@ -793,6 +1065,8 @@ def list_snapshots():
                 "note": notes.get(entry.name, ""),
                 "verification": verification,
                 "pinned": entry.name in pinned_set,
+                # tier folders in this snapshot; [] for a pre-tier (projects-only) snapshot
+                "tiers": [t["name"] for t in tiers.snapshot_tiers(entry) if t["name"]],
             })
     return snapshots
 
@@ -847,17 +1121,11 @@ def search_files(q: str, limit: int = 100):
         try:
             with open(changes_txt) as f:
                 for line in f:
-                    line = line.strip()
-                    if not line:
+                    parsed = tiers.parse_change_line(line)
+                    if not parsed:
                         continue
-                    if len(line) > 12 and line[0] in "<>ch." and line[1] in "fdLDS":
-                        action = line[:11]
-                        fpath = line[12:]
-                    else:
-                        fpath = line
-                        action = ">f+++++++++"
+                    change_type, fpath = parsed
                     if q_lower in fpath.lower():
-                        change_type = "deleted" if "*deleting" in action else ("added" if action[0] == ">" or "+" in action else "modified")
                         results.append({"snapshot": snap.name, "path": fpath, "change_type": change_type})
                         if len(results) >= limit:
                             break
@@ -914,7 +1182,8 @@ def set_excludes(req: ExcludeRequest):
     return {"patterns": req.patterns}
 
 # --- Retention config ---
-_DEFAULT_RETENTION = {"mode": "simple", "keep_days": 30, "tiered": {"all_days": 7, "weekly_days": 30, "monthly_days": 365}}
+_DEFAULT_RETENTION = {"mode": "simple", "keep_days": 30, "min_free_pct": 10,
+                      "tiered": {"all_days": 7, "weekly_days": 30, "monthly_days": 365}}
 
 @app.get("/api/config/retention")
 def get_retention():
@@ -924,7 +1193,9 @@ def get_retention():
 @app.put("/api/config/retention")
 def set_retention(req: dict):
     cfg = _load_config()
-    retention = {**_DEFAULT_RETENTION}
+    retention = {**_DEFAULT_RETENTION, **cfg.get("retention", {})}
+    if "min_free_pct" in req:
+        retention["min_free_pct"] = max(0, min(50, int(req["min_free_pct"])))
     if "mode" in req:
         retention["mode"] = req["mode"]
     if "keep_days" in req:
@@ -1054,46 +1325,47 @@ def list_drives():
 def backup_estimate():
     if not _drive_mounted():
         raise HTTPException(503, "Backup drive is not mounted")
-    cfg = _load_config()
-    exclude_args = []
-    for p in cfg.get("excludes", []):
-        exclude_args.extend(["--exclude", p])
-    # Compare source against latest snapshot to get incremental diff
-    latest = BACKUP_DST / "latest"
-    if latest.is_symlink() and latest.resolve().exists():
-        dest = str(latest.resolve()) + "/"
-    else:
-        dest = str(BACKUP_DST) + "/dry-run-target/"
-    cmd = [
-        "rsync", "-a", "--dry-run", "--stats", "--no-inc-recursive",
-        *exclude_args,
-        str(BACKUP_SRC) + "/", dest,
-    ]
-    try:
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
-    except subprocess.TimeoutExpired:
-        raise HTTPException(504, "Estimation timed out")
-    files_to_transfer = 0
-    total_bytes = 0
-    total_files = 0
-    for line in result.stdout.splitlines():
-        if "Number of regular files transferred" in line or ("Number of files transferred" in line and "regular" not in result.stdout):
-            m = re.search(r"([\d,]+)", line.split(":")[-1])
-            if m:
-                files_to_transfer = int(m.group(1).replace(",", ""))
-        elif "Total transferred file size" in line:
-            m = re.search(r"([\d,]+)", line.split(":")[-1])
-            if m:
-                total_bytes = int(m.group(1).replace(",", ""))
-        elif "Number of files" in line and "reg:" in line:
-            m = re.search(r"reg:\s*([\d,]+)", line)
-            if m:
-                total_files = int(m.group(1).replace(",", ""))
+    files_to_transfer = total_bytes = total_files = 0
+    per_tier = []
+    for src in tiers.sources(_load_config()):
+        if not _tier_available(src):
+            per_tier.append({"name": src["name"], "available": False})
+            continue
+        # Compare the source with the newest copy of this tier: the diff is what tonight adds
+        prev = _newest_tier_dir(src["name"])
+        dest = f"{prev}/" if prev else f"{BACKUP_DST}/dry-run-target/{src['name']}/"
+        cmd = ["rsync", "-a", "-x", "--dry-run", "--stats", "--no-inc-recursive",
+               *_exclude_args(), f"{src['path']}/", dest]
+        try:
+            result = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+        except subprocess.TimeoutExpired:
+            raise HTTPException(504, f"Estimation timed out on the {src['label']} tier")
+        t_files = t_bytes = t_total = 0
+        for line in result.stdout.splitlines():
+            if "Number of regular files transferred" in line:
+                m = re.search(r"([\d,]+)", line.split(":")[-1])
+                if m:
+                    t_files = int(m.group(1).replace(",", ""))
+            elif "Total transferred file size" in line:
+                m = re.search(r"([\d,]+)", line.split(":")[-1])
+                if m:
+                    t_bytes = int(m.group(1).replace(",", ""))
+            elif "Number of files" in line and "reg:" in line:
+                m = re.search(r"reg:\s*([\d,]+)", line)
+                if m:
+                    t_total = int(m.group(1).replace(",", ""))
+        files_to_transfer += t_files
+        total_bytes += t_bytes
+        total_files += t_total
+        per_tier.append({"name": src["name"], "available": True, "files_to_transfer": t_files,
+                         "total_bytes": t_bytes, "total_human": _human_size(t_bytes),
+                         "full_copy": prev is None})
     return {
         "files_to_transfer": files_to_transfer,
         "total_bytes": total_bytes,
         "total_human": _human_size(total_bytes),
         "total_files": total_files,
+        "tiers": per_tier,
     }
 
 # --- Backup ---
@@ -1116,48 +1388,56 @@ def start_backup():
 # --- Restore (with pre-restore safety snapshot) ---
 @app.post("/api/restore/{name}")
 def start_restore(name: str, req: RestoreRequest):
+    """Restore whole tiers from a snapshot (all of them unless req.tiers is given).
+
+    Runs as one background job: first a safety snapshot (pre-restore-<now>) of every
+    tier about to be overwritten, then rsync --delete of each tier back to its source.
+    Exclude patterns are passed to both, so excluded paths (live databases, caches)
+    are neither copied nor deleted.
+    """
     if not req.confirm:
         raise HTTPException(400, "Restore requires confirm=true")
     path = _validate_snapshot(name)
+    _ensure_idle()
+    targets = _snapshot_tiers(path, req.tiers)
+    if not targets:
+        raise HTTPException(400, "Snapshot contains no tiers to restore")
+    for t in targets:
+        if not Path(t["path"]).is_dir():
+            raise HTTPException(409, f"Restore target {t['path']} is not available (drive unplugged?)")
 
-    # Create pre-restore safety snapshot
     pre_name = f"pre-restore-{datetime.now().strftime('%Y-%m-%d_%H-%M-%S')}"
     pre_path = BACKUP_DST / pre_name
+    pre_path.mkdir()
+    keys = [t["name"] or "projects" for t in targets]   # legacy snapshot -> "projects" folder
+    (pre_path / tiers.LAYOUT_FILE).write_text(json.dumps({
+        "layout": "tiered",
+        "tiers": {k: {"path": t["path"], "status": "ok", "exit": 0} for k, t in zip(keys, targets)},
+    }, indent=2))
+    (pre_path / ".pre_restore_marker").write_text(json.dumps({
+        "restoring_from": name, "tiers": keys, "created_at": datetime.now().isoformat()}))
 
-    latest = BACKUP_DST / "latest"
-    link_args = ["--link-dest", str(latest.resolve())] if latest.is_symlink() and latest.resolve().exists() else []
-
-    # Trailing slash so contents land directly in pre_path/ (matching the
-    # layout backup.sh produces). Without it rsync nests under pre_path/projects/,
-    # which breaks --link-dest dedup and corrupts any restore from this snapshot.
-    result = subprocess.run(
-        ["rsync", "-a", "--no-inc-recursive", *link_args,
-         str(BACKUP_SRC) + "/", str(pre_path)],
-        capture_output=True, text=True, timeout=600
-    )
-    if result.returncode not in (0, 24):  # 24 = vanished files, acceptable
-        raise HTTPException(500, f"Failed to create safety snapshot: {result.stderr[:200]}")
-
-    # Mark as pre-restore
-    try:
-        (pre_path / ".pre_restore_marker").write_text(
-            json.dumps({"restoring_from": name, "created_at": datetime.now().isoformat()})
-        )
-    except Exception:
-        pass
-
-    # Now start the actual restore
-    job = _start_job(
-        "restore",
-        ["rsync", "-a", "--delete", "--info=progress2", "--no-inc-recursive",
-         f"{path}/", str(BACKUP_SRC)],
-        snapshot=name,
-    )
+    excl = _exclude_args()
+    steps = []
+    for key, t in zip(keys, targets):
+        link = ["--link-dest", str(t["dir"])]   # the snapshot being restored: most files match it
+        prev = _newest_tier_dir(key)
+        if prev and prev != t["dir"]:
+            link += ["--link-dest", str(prev)]
+        steps.append((f"Safety snapshot of {t['path']} -> {pre_name}/{key}/",
+                      ["rsync", "-a", "-x", "--info=progress2", "--no-inc-recursive",
+                       *link, *excl, f"{t['path']}/", f"{pre_path}/{key}/"]))
+    for t in targets:
+        steps.append((f"Restoring {t['path']} from {name}",
+                      ["rsync", "-a", "--delete", "--info=progress2", "--no-inc-recursive",
+                       *excl, f"{t['dir']}/", f"{t['path']}/"]))
+    job = _start_job("restore", _steps_script(steps), snapshot=name)
     return JSONResponse(
         status_code=202,
         content={
             "job_type": "restore",
             "snapshot": name,
+            "tiers": keys,
             "pre_restore_snapshot": pre_name,
             "started_at": job.started_at.isoformat(),
         },
@@ -1166,32 +1446,48 @@ def start_restore(name: str, req: RestoreRequest):
 # --- Selective restore ---
 @app.post("/api/restore/{name}/selective")
 def start_selective_restore(name: str, req: SelectiveRestoreRequest):
+    """Copy chosen files/folders back to their tier's source. Never deletes anything.
+
+    Paths are snapshot-relative as the browser shows them, e.g.
+    platinum/projects/hcls-ai-factory/README.md or gold/media.
+    """
     if not req.confirm:
         raise HTTPException(400, "Selective restore requires confirm=true")
     snap_path = _validate_snapshot(name)
+    _ensure_idle()
 
-    # Validate paths
+    groups: dict[str, tuple[dict, list[str]]] = {}
     for p in req.paths:
         target = (snap_path / p).resolve()
-        if not str(target).startswith(str(snap_path.resolve())):
+        if not str(target).startswith(str(snap_path.resolve()) + os.sep):
             raise HTTPException(400, f"Invalid path: {p}")
         if not target.exists():
             raise HTTPException(404, f"Not found in snapshot: {p}")
+        t, inner = _split_tier_path(snap_path, p)
+        if not Path(t["path"]).is_dir():
+            raise HTTPException(409, f"Restore target {t['path']} is not available (drive unplugged?)")
+        groups.setdefault(str(t["dir"]), (t, []))[1].append(inner)
 
-    # Build rsync include/exclude args
-    include_args = []
-    for p in req.paths:
-        # Include parent directories
-        parts = Path(p).parts
-        for i in range(len(parts)):
-            include_args.extend(["--include", str(Path(*parts[:i+1]))])
-        include_args.extend(["--include", f"{p}/**"])
-    include_args.extend(["--exclude", "*"])
+    steps = []
+    for t, inners in groups.values():
+        if "" in inners:            # the whole tier folder was selected
+            filt = []
+        else:
+            filt, seen = [], set()
+            for inner in inners:
+                parts = Path(inner).parts
+                for i in range(1, len(parts) + 1):
+                    pat = "/" + str(Path(*parts[:i]))
+                    if pat not in seen:
+                        seen.add(pat)
+                        filt += ["--include", pat]
+                filt += ["--include", f"/{inner}/**"]
+            filt += ["--exclude", "*"]
+        steps.append((f"Restoring {len(inners)} item(s) to {t['path']}",
+                      ["rsync", "-a", "--info=progress2", "--no-inc-recursive",
+                       *filt, f"{t['dir']}/", f"{t['path']}/"]))
 
-    cmd = ["rsync", "-a", "--info=progress2", "--no-inc-recursive",
-           *include_args, f"{snap_path}/", str(BACKUP_SRC)]
-
-    job = _start_job("restore", cmd, snapshot=name)
+    job = _start_job("restore", _steps_script(steps), snapshot=name)
     return JSONResponse(
         status_code=202,
         content={
@@ -1221,9 +1517,10 @@ def browse_snapshot(name: str, path: str = ""):
 
     entries = []
     try:
+        at_root = browse_path == snap_path.resolve()
         for entry in sorted(browse_path.iterdir()):
-            if entry.name.startswith('.'):
-                continue
+            if at_root and entry.name.startswith('.'):
+                continue  # snapshot metadata; dotfiles inside a tier (.claude, .ssh) are shown
             try:
                 stat = entry.stat()
                 entries.append({
@@ -1500,67 +1797,36 @@ def stop_job():
     raise HTTPException(404, "No running job to stop")
 
 def _parse_changes_deep(changes_txt: Path, depth: int = 2) -> dict:
-    """Parse .changes.txt into a nested directory tree up to `depth` levels."""
+    """Parse .changes.txt into a 2-level tree. Tiered snapshots group by
+    tier/top-folder (e.g. platinum/projects) then the next folder down."""
     from collections import defaultdict
 
+    tier_names = set(((tiers.read_layout(changes_txt.parent) or {}).get("tiers") or {}))
     def make_node():
         return {"added": 0, "modified": 0, "deleted": 0, "children": defaultdict(make_node)}
-
     tree = defaultdict(make_node)
-
     try:
-        with open(changes_txt) as f:
+        with open(changes_txt, errors="replace") as f:
             for line in f:
-                line = line.strip()
-                if not line:
+                parsed = tiers.parse_change_line(line)
+                if not parsed or parsed[1].endswith("/"):   # skip directory entries
                     continue
-                # Itemize-changes format: YXcstpoguax path
-                if len(line) > 12 and line[0] in "<>ch." and line[1] in "fdLDS":
-                    action = line[:11]
-                    fpath = line[12:] if len(line) > 12 else ""
-                else:
-                    fpath = line
-                    action = ">f+++++++++"
-
-                if not fpath or fpath.startswith(".changes"):
-                    continue
-
-                parts = Path(fpath).parts
-                if not parts:
-                    continue
-
-                top = parts[0]
-                sub = parts[1] if len(parts) > 1 else "(files)"
-
-                if "*deleting" in action:
-                    cat = "deleted"
-                elif action[0] == ">" or "+" in action:
-                    cat = "added"
-                else:
-                    cat = "modified"
-
+                cat, fpath = parsed
+                top, sub = tiers.change_keys(fpath, tier_names)
                 tree[top][cat] += 1
                 if depth >= 2:
                     tree[top]["children"][sub][cat] += 1
     except Exception:
         pass
 
-    # Convert defaultdicts to plain dicts
     result = {}
     for top_name, top_data in tree.items():
-        node = {
-            "added": top_data["added"],
-            "modified": top_data["modified"],
-            "deleted": top_data["deleted"],
-        }
+        node = {k: top_data[k] for k in ("added", "modified", "deleted")}
         if top_data["children"]:
-            node["children"] = {}
-            for sub_name, sub_data in top_data["children"].items():
-                node["children"][sub_name] = {
-                    "added": sub_data["added"],
-                    "modified": sub_data["modified"],
-                    "deleted": sub_data["deleted"],
-                }
+            node["children"] = {
+                sub_name: {k: sub_data[k] for k in ("added", "modified", "deleted")}
+                for sub_name, sub_data in top_data["children"].items()
+            }
         result[top_name] = node
     return result
 
@@ -1601,17 +1867,7 @@ def verify_snapshot_stream(name: str):
     path = _validate_snapshot(name)
 
     def generate():
-        all_files = []
-        for root, dirs, files in os.walk(path):
-            dirs[:] = [d for d in dirs if not d.startswith('.')]
-            for f in files:
-                if f.startswith('.changes') or f.startswith('.pre_restore') or f.startswith('.verification'):
-                    continue
-                full = Path(root) / f
-                rel = full.relative_to(path)
-                src = BACKUP_SRC / rel
-                if src.exists() and src.is_file():
-                    all_files.append((full, src, str(rel)))
+        all_files = _verify_candidates(path)
 
         num_files = 20
         if not all_files:
@@ -1656,14 +1912,16 @@ def snapshot_diff(from_snap: str, to_snap: str):
     from_path = _validate_snapshot(from_snap)
     to_path = _validate_snapshot(to_snap)
 
+    # rsync FROM the newer snapshot INTO the older one: what it would add is what
+    # to_snap added, what it would delete (*deleting) is what to_snap removed.
     result = subprocess.run(
         ["rsync", "-a", "--dry-run", "--itemize-changes", "--delete",
-         f"{from_path}/", f"{to_path}/"],
+         f"{to_path}/", f"{from_path}/"],
         capture_output=True, text=True, timeout=120
     )
 
     # Metadata files to skip
-    _skip = {".changes.json", ".changes.txt", ".verification.json", ".pre_restore_marker"}
+    _skip = {".changes.json", ".changes.txt", ".verification.json", ".pre_restore_marker", ".layout.json"}
 
     added, modified, deleted = [], [], []
     for line in result.stdout.splitlines():
@@ -1675,14 +1933,12 @@ def snapshot_diff(from_snap: str, to_snap: str):
         if not fpath or fpath.rstrip("/") in _skip or Path(fpath).name in _skip:
             continue
         # Skip directory-only entries
-        if action[1] == 'd':
+        if fpath.endswith("/") or (action[1] == 'd' and not action.startswith("*deleting")):
             continue
-        if '*deleting' in action:
-            deleted.append(fpath)
-        elif action[0] == '>' or '+' in action:
-            added.append(fpath)
-        elif action[0] in '<.c':
-            modified.append(fpath)
+        parsed = tiers.parse_change_line(line)
+        if not parsed:
+            continue
+        {"added": added, "modified": modified, "deleted": deleted}[parsed[0]].append(parsed[1])
 
     # Build directory-level summary
     from collections import defaultdict
@@ -1991,6 +2247,8 @@ def dashboard_summary():
         "dedup_savings_human": _human_size(dedup_savings) if dedup_savings > 0 else None,
         "dedup_ratio": dedup_ratio,
         "dedup_snap_count": dedup_snap_count,
+        "tiers": _tiers_status(),
+        "silver": _silver_capacity(),
     }
 
 if __name__ == "__main__":
