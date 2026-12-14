@@ -2,6 +2,8 @@
 
 Everything lives in **`config.json`** next to `app.py`. Start from `config.example.json`. The portal edits most keys for you; this page documents them all. `config.json` is in `.gitignore`, because it holds site-specific paths and possibly an SMTP password.
 
+Check a config at any time with `./backup.sh --check` (or `python3 tiers.py validate config.json`). Unknown keys are reported as warnings, because a typo in a key name silently means "use the default". Errors (a tier that would back up the backup folder, invalid names, retention below one day, an invalid bandwidth limit) stop backups until fixed.
+
 Environment overrides (mainly for tests): `BACKUP_CONFIG` (path to config.json), `BACKUP_DST` (backup drive mount), `BACKUP_SKIP_MOUNT_CHECK=1` (allow a non-mountpoint destination, tests only).
 
 ## Full Example

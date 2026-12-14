@@ -1,0 +1,35 @@
+name: Bug report
+description: Something doesn't work, or a backup or restore did the wrong thing
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Data at risk?** If a backup or restore deleted or damaged files, say so in the title, and don't run more restores until we've looked.
+        Please remove personal paths, hostnames and secrets from logs before posting.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+  - type: textarea
+    id: check
+    attributes:
+      label: Output of `./backup.sh --check`
+      render: text
+  - type: textarea
+    id: log
+    attributes:
+      label: Relevant lines from backup.log or `journalctl --user -u backup-portal`
+      render: text
+  - type: input
+    id: env
+    attributes:
+      label: OS, Python version, appliance version (`curl -s localhost:8580/api/health`)
+    validations:
+      required: true

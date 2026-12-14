@@ -89,3 +89,24 @@ def test_write_layout_records_excludes(tmp_path):
     tiers.write_layout(tmp_path, ["platinum\t/home/u\tok\t0\n"], {"excludes": ["/x"]})
     d = json.loads((tmp_path / ".layout.json").read_text())
     assert d["excludes"] == ["/x"] and d["tiers"]["platinum"]["status"] == "ok"
+
+
+def test_validate_catches_typos_and_dangerous_configs(tmp_path):
+    home = tmp_path / "home"
+    (home / "backup").mkdir(parents=True)
+    probs = tiers.validate({
+        "backup_dst": str(home / "backup"), "exludes": [],
+        "sources": [{"name": "Platinum", "path": str(home)}, {"name": "x", "path": str(home / "backup" / "y")}],
+        "retention": {"keep_days": 0}, "bwlimit": "fast"})
+    text = "\n".join(f"{lvl}: {m}" for lvl, m in probs)
+    assert "unknown setting 'exludes'" in text
+    assert "must be lowercase" in text
+    assert "would back itself up" in text
+    assert "inside the backup drive" in text
+    assert "keep_days must be at least 1" in text
+    assert "bwlimit 'fast'" in text
+
+
+def test_validate_accepts_example_config():
+    cfg = json.loads((ROOT / "config.example.json").read_text())
+    assert [p for p in tiers.validate(cfg, check_paths=False) if p[0] == "error"] == []
