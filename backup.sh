@@ -205,7 +205,7 @@ command -v apt-mark >/dev/null && apt-mark showmanual > "$SYS/apt-manual-package
 : > "$SYS/cross-tier-links.txt"
 while IFS=$'\t' read -r name src mnt; do
     [ -d "$WORK/$name" ] || continue
-    while IFS=$'\t' read -r oname osrc omnt; do
+    while IFS=$'\t' read -r oname osrc _; do
         [ "$oname" = "$name" ] && continue
         find "$src" -xdev -type l -lname "$osrc/*" -printf "$name/%P\t-> %l\t(copy: $oname/%l)\n" 2>/dev/null \
             | sed "s|(copy: $oname/$osrc/|(copy: $oname/|" >> "$SYS/cross-tier-links.txt"

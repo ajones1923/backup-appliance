@@ -26,6 +26,6 @@ jobs:
       - name: Lint (ruff)
         run: ruff check .
       - name: Lint (shellcheck)
-        run: shellcheck -S warning backup.sh copper.sh recover.sh dr-drill.sh install.sh contrib/*.sh
+        run: shellcheck -S warning backup.sh copper.sh recover.sh dr-drill.sh install.sh uninstall.sh contrib/*.sh
       - name: Tests
         run: pytest
