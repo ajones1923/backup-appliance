@@ -1,7 +1,29 @@
+# Python
 __pycache__/
-venv/
 *.pyc
-config.json
+venv/
+.venv/
+.pytest_cache/
+.ruff_cache/
 
-# Timestamped local backups of edited files
+# Local configuration and secrets (start from config.example.json)
+config.json
 *.bak-*
+
+# Site-specific hooks and scripts for this machine (see contrib/ for examples)
+site/
+
+# State written by the portal and by copper.sh
+.insights_usage.json
+.insights_space.json
+copper.log
+.copper_state.json
+.copper_status.json
+.copper.lock
+*.tmp
+
+# Benchmark output: machine-specific (hostname, devices). Regenerate with bench/.
+bench/results/
+bench/report/
+bench/page/data/
+crontab.before-uninstall.txt
