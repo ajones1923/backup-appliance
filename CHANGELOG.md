@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.1.1 (2026-12-14)
+
+- Dependencies: FastAPI 0.135.1 → 0.162.5 and Starlette 0.52.1 → 1.7.0, upgraded together (supersedes Dependabot #4 and #6). Pydantic and uvicorn unchanged.
+- Tests use `httpx2` for Starlette's test client (Starlette 1.x deprecates `httpx` there).
+- Fix: the Storage Insights page threw an error on a fresh install, before the first hourly capacity sample existed.
+- CI uses `actions/checkout` and `actions/setup-python` v7.
+
 ## 1.1.0 (2026-12-14)
 
 ### Easier to deploy
