@@ -19,7 +19,7 @@ MAX_WAIT="${MAX_WAIT:-14400}" # give up waiting for quiet I/O after 4 h
 
 # name | label | scratch dir | block device | mount that must be present
 TIERS=(
-  "platinum|Platinum - Internal 4 TB NVMe|/home/adam/.bench-tmp|nvme0n1|/"
+  "platinum|Platinum - Internal 4 TB NVMe|$HOME/.bench-tmp|nvme0n1|/"
   "gold|Gold - Micron X10 4 TB NVMe Drive|/mnt/external/micron-x10/.bench-tmp|LABEL=Micron X10 4 TB|/mnt/external/micron-x10"
   "silver|Silver - Seagate 8 TB HDD|/mnt/external/dgx1-backup/.bench-tmp|LABEL=Seagate 8 TB HDD|/mnt/external/dgx1-backup"
 )

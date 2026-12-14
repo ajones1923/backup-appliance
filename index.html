@@ -549,7 +549,11 @@ function chartColors() {
 }
 
 async function api(path, opts = {}) {
-  const res = await fetch(path, opts);
+  // X-Backup-Portal: the server refuses state-changing requests without it, which a page
+  // on another site cannot add (cross-site request forgery protection).
+  const headers = new Headers(opts.headers || {});
+  headers.set('X-Backup-Portal', '1');
+  const res = await fetch(path, { ...opts, headers, credentials: 'same-origin' });
   if (!res.ok && res.status !== 202) {
     const err = await res.json().catch(() => ({ detail: res.statusText }));
     throw new Error(err.detail || 'Request failed');
@@ -822,6 +826,7 @@ async function loadIdleDashboard() {
     document.getElementById('idle-latest').textContent = d.latest_backup || 'None';
     document.getElementById('idle-source').textContent = d.source_size_human;
     if (d.tiers) {
+      d.tiers.forEach(t => { TIER_PATHS[t.name] = `${t.label} — ${t.path}`; });
       const sub = document.getElementById('idle-source-sub');
       sub.textContent = d.tiers.map(t => t.available ? t.label : `${t.label} (unplugged)`).join(' + ');
       sub.title = d.tiers.map(t => `${t.label}: ${t.path}` + (t.used_human ? ` (${t.used_human} used)` : '')
@@ -1081,7 +1086,7 @@ function verifySnapshot(name) {
     if (d.file) {
       const icon = d.result === 'pass' ? '<span style="color:#22c55e">&#10003;</span>' : '<span style="color:#ef4444">&#10007;</span>';
       const shortFile = d.file.length > 60 ? '...' + d.file.slice(-57) : d.file;
-      log.innerHTML += icon + ' ' + shortFile + '<br>';
+      log.innerHTML += icon + ' ' + escapeHtml(shortFile) + '<br>';
       log.scrollTop = log.scrollHeight;
       document.getElementById('verify-status').textContent =
         'Checking files... (' + d.passed + ' pass, ' + d.failed + ' fail)';
@@ -1212,7 +1217,7 @@ function openScheduler() {
   const curCron = s.cron_expression || '0 */2 * * *';
   html += '<div class="sched-field-row" id="sched-custom-row" style="display:none">';
   html += '<label>Cron:</label>';
-  html += `<input type="text" id="sched-cron" value="${curCron}" placeholder="min hour dom month dow" style="flex:1;font-family:'SF Mono','Fira Code',monospace">`;
+  html += `<input type="text" id="sched-cron" value="${escapeHtml(curCron)}" placeholder="min hour dom month dow" style="flex:1;font-family:'SF Mono','Fira Code',monospace">`;
   html += '</div>';
   html += '<div id="sched-cron-help" style="display:none;font-size:11px;color:var(--text-muted);margin-top:4px;margin-left:58px">Format: minute(0-59) hour(0-23) day(1-31) month(1-12) weekday(0-6, 0=Sun)</div>';
 
@@ -1228,7 +1233,7 @@ function openScheduler() {
 
   // Summary
   if (s.configured && s.cron_expression) {
-    html += `<div class="sched-summary">Current cron: <strong>${s.cron_expression}</strong></div>`;
+    html += `<div class="sched-summary">Current cron: <strong>${escapeHtml(s.cron_expression)}</strong></div>`;
   }
 
   document.getElementById('modal-body').innerHTML = html;
@@ -1629,7 +1634,7 @@ async function searchFiles() {
     }
     html += '</div>';
     el.innerHTML = html;
-  } catch (e) { el.innerHTML = '<div style="color:var(--danger);font-size:12px;padding:8px">' + e.message + '</div>'; }
+  } catch (e) { el.innerHTML = '<div style="color:var(--danger);font-size:12px;padding:8px">' + escapeHtml(e.message) + '</div>'; }
 }
 
 async function estimateBackup() {
@@ -1648,7 +1653,8 @@ async function estimateBackup() {
 }
 
 // --- Restore ---
-const TIER_PATHS = { platinum: 'Platinum — /home/adam', gold: 'Gold — /mnt/external/micron-x10' };
+// Filled from /api/dashboard (config.json "sources"): tier name -> "Label — /path"
+let TIER_PATHS = {};
 function promptRestore(name) {
   const snap = snapshotList.find(s => s.name === name);
   const snapTiers = (snap && snap.tiers) || [];
@@ -1657,9 +1663,9 @@ function promptRestore(name) {
   document.getElementById('modal-title').textContent = 'Restore from snapshot?';
   document.getElementById('modal-message').textContent = snapTiers.length
     ? `Choose the tiers to restore. A safety snapshot of each chosen tier is taken first; then it is overwritten with its state from ${name}. Excluded paths (live databases, caches) are left alone. Undo by restoring the pre-restore snapshot.`
-    : `This is a pre-tier snapshot of /home/adam/projects/. A safety snapshot is taken first; then /home/adam/projects/ is overwritten with the state from ${name}. Undo by restoring the pre-restore snapshot.`;
+    : `This is a pre-tier snapshot of your projects folder. A safety snapshot is taken first; then that folder is overwritten with the state from ${name}. Undo by restoring the pre-restore snapshot.`;
   document.getElementById('modal-body').innerHTML = snapTiers.map(t =>
-    `<label style="display:block;margin:6px 0"><input type="checkbox" id="restore-tier-${t}" checked> ${TIER_PATHS[t] || t}</label>`
+    `<label style="display:block;margin:6px 0"><input type="checkbox" id="restore-tier-${t}" checked> ${escapeHtml(TIER_PATHS[t] || t)}</label>`
   ).join('');
   document.getElementById('modal-confirm-btn').style.display = 'inline-block';
   document.getElementById('modal-confirm-btn').textContent = 'Restore';
@@ -1971,7 +1977,7 @@ function renderChangeMap(el, data) {
     if (found) {
       const d = found.item.data;
       const path = found.item.parent ? found.item.parent + '/' + found.item.label : found.item.label;
-      let h = `<div class="tip-dir">${path}</div>`;
+      let h = `<div class="tip-dir">${escapeHtml(path)}</div>`;
       if (d.added) h += `<span class="tip-added">+${d.added.toLocaleString()} added</span><br>`;
       if (d.modified) h += `<span class="tip-modified">~${d.modified.toLocaleString()} modified</span><br>`;
       if (d.deleted) h += `<span class="tip-deleted">-${d.deleted.toLocaleString()} deleted</span>`;
@@ -2381,7 +2387,7 @@ async function runDiff() {
         html += `<div style="margin-bottom:6px">
           <div style="display:flex;justify-content:space-between;align-items:center;cursor:pointer;padding:4px 6px;border-radius:4px;background:#f8fafc"
                onclick="this.nextElementSibling.style.display=this.nextElementSibling.style.display==='none'?'block':'none'">
-            <span style="font-weight:600;font-size:12px;min-width:40%">${dir.dir}/</span>
+            <span style="font-weight:600;font-size:12px;min-width:40%">${escapeHtml(dir.dir)}/</span>
             <span style="font-size:11px;white-space:nowrap">${parts.join(' ')}</span>
           </div>
           <div style="height:4px;border-radius:2px;overflow:hidden;display:flex;margin:3px 6px 0;width:${barPct}%">
@@ -2392,7 +2398,7 @@ async function runDiff() {
           <div style="display:none;padding:4px 0 0 12px;font-size:11px">`;
         for (const f of dir.sample_files) {
           const short = f.length > 80 ? '...' + f.slice(-77) : f;
-          html += `<div style="padding:1px 0;color:#475569">${short}</div>`;
+          html += `<div style="padding:1px 0;color:#475569">${escapeHtml(short)}</div>`;
         }
         if (total > dir.sample_files.length) {
           html += `<div style="color:#94a3b8;padding:2px 0">...and ${total - dir.sample_files.length} more</div>`;
@@ -2410,7 +2416,7 @@ async function runDiff() {
 
     el.innerHTML = html;
   } catch (e) {
-    el.innerHTML = `<div style="color:#ef4444">${e.message}</div>`;
+    el.innerHTML = `<div style="color:#ef4444">${escapeHtml(e.message)}</div>`;
   }
 }
 
@@ -2492,10 +2498,10 @@ function openBrowser(name) {
   loadBrowserPath('');
 }
 
-async function loadBrowserPath(path) {
+async function loadBrowserPath(path, offset = 0) {
   browserPath = path;
   try {
-    const data = await api(`/api/snapshots/${browserSnap}/browse?path=${encodeURIComponent(path)}`);
+    const data = await api(`/api/snapshots/${encodeURIComponent(browserSnap)}/browse?path=${encodeURIComponent(path)}&offset=${offset}&limit=500`);
     let html = '<div class="browser-breadcrumb">';
     html += `<a data-nav="">root</a>`;
     if (path) {
@@ -2508,26 +2514,45 @@ async function loadBrowserPath(path) {
     html += '</div>';
 
     html += '<div class="browser-list">';
-    // Sort: dirs first
-    const dirs = data.entries.filter(e => e.type === 'dir');
-    const files = data.entries.filter(e => e.type === 'file');
-    for (const entry of [...dirs, ...files]) {
+    const dl = p => `/api/snapshots/${encodeURIComponent(browserSnap)}/download?path=${encodeURIComponent(p)}`;
+    for (const entry of data.entries) {   // server sorts: folders first
       const fullPath = path ? `${path}/${entry.name}` : entry.name;
       const checked = browserSelected.has(fullPath) ? 'checked' : '';
-      const icon = entry.type === 'dir' ? '&#128193;' : '&#128196;';
-      const isDir = entry.type === 'dir';
       const fp = escapeHtml(fullPath);
+      let icon = '&#128196;', nav = '', extra = escapeHtml(entry.size_human || '');
+      if (entry.type === 'dir') { icon = '&#128193;'; nav = fp; }
+      if (entry.type === 'link') {
+        icon = '&#128279;';
+        if (entry.maps_to) {
+          // A link into another tier: open the copy inside this same snapshot.
+          nav = escapeHtml(entry.maps_to);
+          extra = `→ ${escapeHtml(entry.maps_to)} (in this backup)`;
+        } else {
+          extra = `→ ${escapeHtml(entry.target)}`;
+        }
+      }
+      const download = (entry.type === 'file' || entry.type === 'dir')
+        ? `<a href="${dl(fullPath)}" title="${entry.type === 'dir' ? 'Download folder as .tar' : 'Download file'}" style="text-decoration:none">&#11015;</a>` : '';
       html += `<div class="browser-item">
         <input type="checkbox" ${checked} data-select="${fp}">
         <span class="browser-icon">${icon}</span>
-        <span class="browser-name" ${isDir ? `data-nav="${fp}" style="cursor:pointer;color:var(--primary)"` : ''}>${escapeHtml(entry.name)}</span>
-        <span class="browser-size">${escapeHtml(entry.size_human || '')}</span>
+        <span class="browser-name" ${nav ? `data-nav="${nav}" style="cursor:pointer;color:var(--primary)"` : ''}>${escapeHtml(entry.name)}</span>
+        <span class="browser-size">${extra}</span>
+        ${download}
       </div>`;
     }
-    if (data.entries.length === 0) {
-      html += '<div class="browser-item" style="color:var(--text-muted)">Empty directory</div>';
+    if (data.total === 0) {
+      html += '<div class="browser-item" style="color:var(--text-muted)">Empty folder</div>';
     }
     html += '</div>';
+    if (data.total > data.offset + data.entries.length || data.offset > 0) {
+      const from = data.offset + 1, to = data.offset + data.entries.length;
+      html += `<div style="margin-top:8px;font-size:12px;display:flex;gap:12px;align-items:center">
+        <span style="color:var(--text-muted)">${from.toLocaleString()}–${to.toLocaleString()} of ${data.total.toLocaleString()}</span>
+        ${data.offset > 0 ? `<a data-page="${Math.max(0, data.offset - data.limit)}" style="cursor:pointer;color:var(--primary)">&larr; Previous</a>` : ''}
+        ${to < data.total ? `<a data-page="${to}" style="cursor:pointer;color:var(--primary)">Next &rarr;</a>` : ''}
+      </div>`;
+    }
 
     if (browserSelected.size > 0) {
       html += `<div style="margin-top:8px;font-size:12px;color:var(--text-muted)">${browserSelected.size} item(s) selected</div>`;
@@ -2538,6 +2563,8 @@ async function loadBrowserPath(path) {
     // Delegate handlers off data-* attributes so paths never enter inline JS.
     body.querySelectorAll('[data-nav]').forEach(el =>
       el.addEventListener('click', () => loadBrowserPath(el.getAttribute('data-nav'))));
+    body.querySelectorAll('[data-page]').forEach(el =>
+      el.addEventListener('click', () => loadBrowserPath(path, parseInt(el.getAttribute('data-page'), 10))));
     body.querySelectorAll('[data-select]').forEach(el =>
       el.addEventListener('change', () => toggleBrowserSelect(el.getAttribute('data-select'), el.checked)));
   } catch (e) {
