@@ -1,4 +1,4 @@
 -r requirements.txt
 pytest==9.0.2
-httpx>=0.29.0
+httpx2>=2.18  # HTTP client for starlette.testclient (Starlette 1.x deprecated httpx there)
 ruff==0.15.5
