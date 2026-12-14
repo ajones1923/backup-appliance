@@ -9,7 +9,7 @@ test:      ## Run the test suite (temp folders only; never touches real drives)
 	venv/bin/python -m pytest
 lint:      ## ruff + shellcheck
 	venv/bin/python -m ruff check .
-	shellcheck -S warning backup.sh copper.sh recover.sh dr-drill.sh install.sh contrib/*.sh
+	shellcheck -S warning backup.sh copper.sh recover.sh dr-drill.sh install.sh uninstall.sh contrib/*.sh
 check:     ## What would tonight's backup do? (copies nothing)
 	./backup.sh --check
 drill:     ## Restore test against the newest snapshot (non-destructive)

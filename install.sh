@@ -30,7 +30,7 @@ while [ $# -gt 0 ]; do
     esac
 done
 
-if [ -t 1 ]; then B=$'\033[1m'; G=$'\033[32m'; Y=$'\033[33m'; R=$'\033[31m'; N=$'\033[0m'; else B= G= Y= R= N=; fi
+if [ -t 1 ]; then B=$'\033[1m'; G=$'\033[32m'; Y=$'\033[33m'; R=$'\033[31m'; N=$'\033[0m'; else B=''; G=''; Y=''; R=''; N=''; fi
 step() { echo; echo "${B}$*${N}"; }
 ok()   { echo "  ${G}✔${N} $*"; }
 warn() { echo "  ${Y}!${N} $*"; }
