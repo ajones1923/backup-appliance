@@ -312,7 +312,10 @@ function renderCapacity() {
   for (const e of ends) svg += `<text x="${W - R + 8}" y="${e.y + 4}" class="lbl" style="font-size:11.5px">${esc(e.txt)}</text>`;
   svg += `<line id="cap-x" y1="${T}" y2="${H - B}" stroke="var(--text)" opacity="0"/><rect id="cap-hit" x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}" fill="transparent"/></svg>`;
   el.innerHTML = svg;
-  const oldest = Math.min(...have.map((n) => (ov.usage_history[n] || [[new Date().toISOString()]])[0] ? new Date((ov.usage_history[n][0] || [now])[0]).getTime() : now));
+  // Oldest hourly sample across the tiers shown; a fresh install may have none yet.
+  const firstSamples = have.map((n) => (ov.usage_history[n] || [])[0]).filter(Boolean)
+    .map((p) => new Date(p[0]).getTime()).filter((t) => !Number.isNaN(t));
+  const oldest = firstSamples.length ? Math.min(...firstSamples) : Date.now();
   if (!notes.length) notes.push(`Collecting hourly samples since ${fmtDate(oldest)} ${fmtTime(oldest)}. Growth projections appear after about 12 hours of history.`);
   $('cap-notes').innerHTML = notes.join('<br>');
   const hit = $('cap-hit'), xl = $('cap-x');
