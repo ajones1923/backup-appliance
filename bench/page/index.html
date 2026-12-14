@@ -1,0 +1,379 @@
+<meta name="dash-one-writer">
+<meta name="dash-form" content="freeform">
+<style>
+  .st { display: flex; flex-direction: column; gap: var(--cds-gap-xl); font-family: var(--font-anthropic-sans); color: var(--color-fg); }
+  .st h1 { font-family: var(--font-anthropic-serif); font-weight: 400; font-size: var(--cds-font-size-title); margin: 0 0 var(--cds-gap-sm); line-height: 1.2; }
+  .st h2 { font-size: var(--cds-font-size-heading); font-weight: var(--cds-font-weight-medium); margin: 0 0 var(--cds-gap-xs); }
+  .st-lede { font-size: var(--cds-font-size-body); line-height: 1.55; margin: 0; max-width: 72ch; }
+  .st-lede b { font-weight: var(--cds-font-weight-medium); font-variant-numeric: tabular-nums; }
+  .st-sub { color: var(--color-fg-muted); font-size: var(--cds-font-size-caption); margin: 0 0 var(--cds-gap-md); line-height: 1.45; }
+  .st-card { background: var(--color-panel); border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); padding: var(--cds-pad-lg); min-width: 0; }
+  .st-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: var(--cds-gap-lg); }
+  .st-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: var(--cds-gap-lg); }
+  .st-tile h3 { font-size: var(--cds-font-size-body); font-weight: var(--cds-font-weight-medium); margin: 0; }
+  .st-tile .st-dev { color: var(--color-fg-muted); font-size: var(--cds-font-size-caption); margin: 2px 0 var(--cds-gap-md); }
+  .st-tile dl { margin: 0; display: grid; grid-template-columns: 1fr auto; gap: var(--cds-gap-xs) var(--cds-gap-md); align-items: baseline; }
+  .st-tile dt { color: var(--color-fg-muted); font-size: var(--cds-font-size-caption); }
+  .st-tile dd { margin: 0; text-align: right; font-family: var(--font-anthropic-serif); font-size: var(--cds-font-size-heading); font-variant-numeric: tabular-nums; }
+  .st-legend { display: flex; flex-wrap: wrap; gap: var(--cds-gap-xs) var(--cds-gap-lg); font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); margin: 0 0 var(--cds-gap-sm); padding: 0; list-style: none; }
+  .st-legend li { display: inline-flex; align-items: center; gap: 6px; }
+  .st-sw { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+  .st-chart { position: relative; min-height: 150px; }
+  .st-chart svg { display: block; overflow: visible; }
+  .st-chart .tick text, .st-chart .st-axis-label { fill: var(--cds-text-secondary); font-size: var(--cds-font-size-caption); font-family: var(--font-anthropic-sans); }
+  .st-chart .tick line { stroke: var(--cds-chart-grid); }
+  .st-chart .domain { stroke: var(--cds-chart-axis); }
+  .st-chart .st-group-label { fill: var(--color-fg); font-size: var(--cds-font-size-caption); font-weight: var(--cds-font-weight-medium); }
+  .st-chart .st-val { fill: var(--color-fg); font-size: var(--cds-font-size-caption); font-variant-numeric: tabular-nums; }
+  .st-tip { position: absolute; pointer-events: none; z-index: 2; background: var(--cds-surface-popover); border: 1px solid var(--cds-border); box-shadow: var(--cds-shadow-popover); border-radius: var(--cds-radius); padding: var(--cds-pad-sm) var(--cds-pad-md); font-size: var(--cds-font-size-caption); line-height: 1.45; white-space: nowrap; }
+  .st-tip b { font-weight: var(--cds-font-weight-medium); }
+  .st-tip .st-tip-sub { color: var(--cds-text-secondary); }
+  .st-note { font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); margin: var(--cds-gap-sm) 0 0; line-height: 1.45; }
+  .st-tablewrap { overflow-x: auto; }
+  .st table { border-collapse: collapse; width: 100%; font-size: var(--cds-font-size-caption); font-variant-numeric: tabular-nums; }
+  .st th, .st td { text-align: left; padding: 6px 10px 6px 0; border-bottom: 1px solid var(--color-border-line); vertical-align: top; white-space: nowrap; }
+  .st th { color: var(--color-fg-muted); font-weight: var(--cds-font-weight-medium); white-space: nowrap; }
+  .st td.num, .st th.num { text-align: right; }
+  .st details summary { cursor: pointer; font-weight: var(--cds-font-weight-medium); }
+  .st details ul { margin: var(--cds-gap-sm) 0 0; padding-left: 1.2em; line-height: 1.55; font-size: var(--cds-font-size-caption); }
+  .st-err { color: var(--color-bad); font-size: var(--cds-font-size-caption); }
+</style>
+
+<div class="st">
+  <header id="intro" data-read lang="en">
+    <h1>DGX Spark storage tiers: measured performance</h1>
+    <p class="st-lede" id="takeaway">On large sequential reads, Platinum delivers <b data-draw="val" data-fmt="gbps" data-source="summary" data-field="gbps" data-where="key=platinum:seq_read_1m">—</b>, Gold <b data-draw="val" data-fmt="gbps" data-source="summary" data-field="gbps" data-where="key=gold:seq_read_1m">—</b> and Silver <b data-draw="val" data-fmt="gbps" data-source="summary" data-field="gbps" data-where="key=silver:seq_read_1m">—</b>. On small random reads under load, the gap widens to <b data-draw="val" data-fmt="iops" data-source="summary" data-field="iops" data-where="key=platinum:rand_read_4k_q32t4">—</b>, <b data-draw="val" data-fmt="iops" data-source="summary" data-field="iops" data-where="key=gold:rand_read_4k_q32t4">—</b> and <b data-draw="val" data-fmt="iops" data-source="summary" data-field="iops" data-where="key=silver:rand_read_4k_q32t4">—</b> IOPS, which is the difference between a working tier and a backup tier.</p>
+  </header>
+
+  <section id="tiers" class="st-tiles">
+    <div class="st-card st-tile" id="tile-platinum" data-embeddable>
+      <h3>Platinum</h3>
+      <p class="st-dev">Internal 4 TB NVMe · PCIe Gen5 x4</p>
+      <dl>
+        <dt>Sequential read</dt><dd data-draw="val" data-fmt="gbps" data-source="summary" data-field="gbps" data-where="key=platinum:seq_read_1m">—</dd>
+        <dt>Random 4K read IOPS</dt><dd data-draw="val" data-fmt="iops" data-source="summary" data-field="iops" data-where="key=platinum:rand_read_4k_q32t4">—</dd>
+        <dt>4K read latency, QD1</dt><dd data-draw="val" data-fmt="us" data-source="summary" data-field="lat_mean_us" data-where="key=platinum:rand_read_4k_q1t1">—</dd>
+      </dl>
+    </div>
+    <div class="st-card st-tile" id="tile-gold" data-embeddable>
+      <h3>Gold</h3>
+      <p class="st-dev">Micron X10 4 TB NVMe Drive · USB 20 Gbps</p>
+      <dl>
+        <dt>Sequential read</dt><dd data-draw="val" data-fmt="gbps" data-source="summary" data-field="gbps" data-where="key=gold:seq_read_1m">—</dd>
+        <dt>Random 4K read IOPS</dt><dd data-draw="val" data-fmt="iops" data-source="summary" data-field="iops" data-where="key=gold:rand_read_4k_q32t4">—</dd>
+        <dt>4K read latency, QD1</dt><dd data-draw="val" data-fmt="us" data-source="summary" data-field="lat_mean_us" data-where="key=gold:rand_read_4k_q1t1">—</dd>
+      </dl>
+    </div>
+    <div class="st-card st-tile" id="tile-silver" data-embeddable>
+      <h3>Silver</h3>
+      <p class="st-dev">Seagate 8 TB HDD · USB 5 Gbps</p>
+      <dl>
+        <dt>Sequential read</dt><dd data-draw="val" data-fmt="gbps" data-source="summary" data-field="gbps" data-where="key=silver:seq_read_1m">—</dd>
+        <dt>Random 4K read IOPS</dt><dd data-draw="val" data-fmt="iops" data-source="summary" data-field="iops" data-where="key=silver:rand_read_4k_q32t4">—</dd>
+        <dt>4K read latency, QD1</dt><dd data-draw="val" data-fmt="us" data-source="summary" data-field="lat_mean_us" data-where="key=silver:rand_read_4k_q1t1">—</dd>
+      </dl>
+    </div>
+  </section>
+
+  <section class="st-grid">
+    <div class="st-card" id="card-seq" data-embeddable data-source="summary">
+      <h2>Sequential throughput, 1 MiB blocks</h2>
+      <p class="st-sub">MB/s, mean of 5 rounds. 16 requests in flight. Read is on freshly written data.</p>
+      <ul class="st-legend"><li><span class="st-sw" data-swatch="0"></span>Read</li><li><span class="st-sw" data-swatch="1"></span>Write</li></ul>
+      <div class="st-chart dash-skeleton" data-draw="chart-seq" id="chart-seq"></div>
+    </div>
+
+    <div class="st-card" id="card-iops-load" data-embeddable data-source="summary">
+      <h2>Random 4K IOPS under load</h2>
+      <p class="st-sub">Operations per second, log scale. 4 jobs × 32 requests in flight.</p>
+      <ul class="st-legend"><li><span class="st-sw" data-swatch="0"></span>Read</li><li><span class="st-sw" data-swatch="1"></span>Write</li></ul>
+      <div class="st-chart dash-skeleton" data-draw="chart-iops-load" id="chart-iops-load"></div>
+    </div>
+
+    <div class="st-card" id="card-iops-qd1" data-embeddable data-source="summary">
+      <h2>Random 4K IOPS, one request at a time</h2>
+      <p class="st-sub">Operations per second, log scale. Queue depth 1, a single job.</p>
+      <ul class="st-legend"><li><span class="st-sw" data-swatch="0"></span>Read</li><li><span class="st-sw" data-swatch="1"></span>Write</li></ul>
+      <div class="st-chart dash-skeleton" data-draw="chart-iops-qd1" id="chart-iops-qd1"></div>
+    </div>
+
+    <div class="st-card" id="card-latency" data-embeddable data-source="summary">
+      <h2>Random 4K latency, one request at a time</h2>
+      <p class="st-sub">Microseconds, log scale. Dot is the mean; the line runs to the 99th percentile.</p>
+      <ul class="st-legend"><li><span class="st-sw" data-swatch="0"></span>Read</li><li><span class="st-sw" data-swatch="1"></span>Write</li></ul>
+      <div class="st-chart dash-skeleton" data-draw="chart-latency" id="chart-latency"></div>
+    </div>
+  </section>
+
+  <section class="st-card" id="card-aged" data-embeddable data-source="summary">
+    <h2>Sequential read: fresh data vs after random writes</h2>
+    <p class="st-sub">MB/s, mean of 5 rounds each. "After random writes" ran right after 4K random writes over the same test file.</p>
+    <ul class="st-legend"><li><span class="st-sw" data-swatch="0"></span>Fresh data</li><li><span class="st-sw" data-swatch="muted"></span>After random writes</li></ul>
+    <div class="st-chart dash-skeleton" data-draw="chart-aged" id="chart-aged"></div>
+    <p class="st-note">Both SSD tiers read far slower once random writes have scattered the file across the flash; the hard drive, which overwrites in place, does not change. Real workloads mix both, so sequential reads on a busy SSD tier fall between the two bars.</p>
+  </section>
+
+  <section class="st-card" id="hardware">
+    <h2>Drives and connections</h2>
+    <div class="st-tablewrap">
+      <table data-source="hardware" data-row-key="tier">
+        <thead><tr>
+          <th data-field="tier_label">Tier</th><th data-field="device">Drive</th><th data-field="model">Model</th>
+          <th data-field="media">Media</th><th data-field="interface">Interface</th><th data-field="link">Link</th>
+          <th data-field="protocol">Protocol</th><th class="num" data-field="capacity_tb">Capacity (TB)</th>
+        </tr></thead>
+        <tbody data-draw="hw-rows"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="st-card" id="all-results">
+    <h2>All results</h2>
+    <p class="st-sub">Mean of 5 rounds. Run-to-run variation is the coefficient of variation of IOPS across the rounds.</p>
+    <div class="st-tablewrap">
+      <table data-source="summary" data-row-key="key">
+        <thead><tr>
+          <th data-field="tier_label">Tier</th><th data-field="test_label">Test</th>
+          <th class="num" data-field="mbps">MB/s</th><th class="num" data-field="iops">IOPS</th>
+          <th class="num" data-field="lat_mean_us">Mean latency (µs)</th><th class="num" data-field="lat_p99_us">p99 latency (µs)</th>
+          <th class="num" data-field="iops_cv_pct">Variation (%)</th>
+        </tr></thead>
+        <tbody data-draw="all-rows"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <details id="method" data-read lang="en">
+    <summary>How this was measured</summary>
+    <ul>
+      <li>Tool: fio 3.36 on the DGX Spark (Ubuntu, kernel 6.14, aarch64), libaio engine, direct I/O, so the 128 GB of unified memory never served a read from cache.</li>
+      <li>Each tier got a 16 GiB test file on its own filesystem (ext4): Platinum in /home/adam, Gold on the Micron X10, Silver on the Seagate. The files were deleted afterwards.</li>
+      <li>Every test ran 3 s of warm-up then 20 s measured. Five rounds, rotating through the tiers inside each round, so a burst of background activity could not land on one tier only. Figures are the mean of the five rounds; sequential reads on fresh data come from a second five-round run on newly written files.</li>
+      <li>Before starting, the run waited until the internal drive moved under 20 MB/s and the external drives under 1 MB/s for 30 s. The two Marketing AI Factory backup containers were paused, and ext4's one-time background setup on the new drives was suspended, for the duration.</li>
+      <li>Throughput is decimal: 1 MB/s = 1,000,000 bytes per second, 1 GB/s = 1,000 MB/s, as drive makers quote it.</li>
+      <li>Short tests flatter the external SSD's writes: 20 s fits inside its fast write cache, so very long copies may write slower. Silver's random tests touch only a 16 GiB band of the disk, so its seek times are shorter than across the full 8 TB.</li>
+      <li>Latency at one request at a time is end to end: it includes the host's interrupt and power-state handling as well as the drive.</li>
+    </ul>
+  </details>
+</div>
+
+<script>
+  // Shared helpers: formatting and one grouped horizontal chart (bars on a linear
+  // scale, dots on a log scale). Drawings below call window.ST.chart().
+  window.ST = (() => {
+    const TIERS = [['platinum', 'Platinum'], ['gold', 'Gold'], ['silver', 'Silver']];
+    const short = (v) => v == null ? '—' : v >= 1e4 ? d3.format('.3~s')(v).replace('k', 'K') : d3.format(',.0f')(v);
+    const FMT = {
+      gbps: (v) => v == null ? '—' : `${d3.format('.2f')(v)} GB/s`,
+      mbps: (v) => v == null ? '—' : `${d3.format(',.0f')(v)} MB/s`,
+      iops: short,
+      us: (v) => v == null ? '—' : v >= 1000 ? `${d3.format(',.1f')(v / 1000)} ms` : `${d3.format(',.0f')(v)} µs`,
+    };
+    const row = (rows, tier, test) => rows.find((r) => r.tier === tier && r.test === test);
+
+    function chart(el, opt) {
+      // opt: {series: [{label, color, test, field}], log, fmt, aria, whisker?: field}
+      const data = dash.data('summary');
+      el.classList.toggle('dash-skeleton', data.status === 'loading');
+      if (data.status !== 'ok') {
+        el.replaceChildren();
+        const p = document.createElement('p');
+        p.className = data.status === 'error' ? 'st-err' : '';
+        p.textContent = data.status === 'error' ? 'These results failed to load.' : '—';
+        el.append(p);
+        return;
+      }
+      const rows = data.data;
+      const groups = TIERS.map(([tier, label]) => ({
+        tier, label,
+        items: opt.series.map((s, i) => {
+          const r = row(rows, tier, s.test);
+          return { s, i, r, v: r ? +r[s.field] : null, w: r && opt.whisker ? +r[opt.whisker] : null };
+        }),
+      }));
+      const vals = groups.flatMap((g) => g.items.flatMap((d) => [d.v, d.w])).filter((v) => v > 0);
+
+      el.replaceChildren();
+      const width = Math.max(260, el.clientWidth);
+      const barH = 14, inner = 3, groupGap = 16, top = 2, bottom = 26;
+      const nS = opt.series.length;
+      const groupH = nS * barH + (nS - 1) * inner;
+      const height = top + groups.length * groupH + (groups.length - 1) * groupGap + bottom;
+
+      const svg = d3.select(el).append('svg').attr('width', width).attr('height', height)
+        .attr('role', 'img').attr('aria-label', opt.aria);
+      // measure labels for margins
+      const probe = svg.append('g');
+      const lw = d3.max(groups, (g) => probe.append('text').attr('class', 'st-group-label').text(g.label).node().getComputedTextLength()) || 50;
+      const vw = d3.max(groups.flatMap((g) => g.items), (d) => probe.append('text').attr('class', 'st-val').text(opt.fmt(d.v)).node().getComputedTextLength()) || 40;
+      probe.remove();
+      const left = Math.ceil(lw) + 12, right = Math.ceil(vw) + 12;
+
+      const x = opt.log
+        ? d3.scaleLog().domain([10 ** Math.floor(Math.log10(d3.min(vals))), 10 ** Math.ceil(Math.log10(d3.max(vals)))]).range([left, width - right])
+        : d3.scaleLinear().domain([0, d3.max(vals)]).nice().range([left, width - right]);
+      const plotBottom = height - bottom;
+
+      const axis = opt.log
+        ? d3.axisBottom(x).tickValues(d3.range(Math.log10(x.domain()[0]), Math.log10(x.domain()[1]) + 1).map((p) => 10 ** p)).tickFormat(d3.format('~s'))
+        : d3.axisBottom(x).ticks(width < 520 ? 3 : 5).tickFormat(d3.format(','));
+      const ax = svg.append('g').attr('transform', `translate(0,${plotBottom})`).call(axis.tickSizeInner(-(plotBottom - top)).tickSizeOuter(0));
+      ax.select('.domain').remove();
+      ax.selectAll('.tick line').attr('stroke-dasharray', '2,3');
+
+      const tip = d3.select(el).append('div').attr('class', 'st-tip').style('display', 'none');
+      const show = (ev, g, d) => {
+        tip.style('display', null).selectAll('*').remove();
+        tip.append('div').append('b').text(`${g.label} · ${d.s.label}`);
+        tip.append('div').text(opt.fmt(d.v));
+        if (d.r) {
+          const extra = opt.tipExtra ? opt.tipExtra(d) : null;
+          if (extra) tip.append('div').attr('class', 'st-tip-sub').text(extra);
+          const mn = d.r[`${d.s.field}_min`], mx = d.r[`${d.s.field}_max`];
+          if (mn != null) tip.append('div').attr('class', 'st-tip-sub').text(`Range over ${d.r.rounds} rounds: ${opt.fmt(+mn)} – ${opt.fmt(+mx)}`);
+        }
+        const [px, py] = d3.pointer(ev, el);
+        const tw = tip.node().offsetWidth;
+        tip.style('left', `${Math.max(0, Math.min(px + 12, el.clientWidth - tw))}px`).style('top', `${py + 14}px`);
+      };
+      const hide = () => tip.style('display', 'none');
+
+      groups.forEach((g, gi) => {
+        const y0 = top + gi * (groupH + groupGap);
+        svg.append('text').attr('class', 'st-group-label').attr('x', 0).attr('y', y0 + groupH / 2).attr('dy', '0.35em').text(g.label);
+        g.items.forEach((d) => {
+          const y = y0 + d.i * (barH + inner);
+          const color = d.s.color;
+          const gEl = svg.append('g');
+          if (d.v > 0) {
+            const xv = x(d.v);
+            if (opt.log) {
+              const x2 = d.w > 0 ? x(d.w) : xv;
+              gEl.append('line').attr('x1', left).attr('x2', xv).attr('y1', y + barH / 2).attr('y2', y + barH / 2)
+                .style('stroke', 'var(--cds-chart-grid)').attr('stroke-width', 2);
+              if (d.w > 0) gEl.append('line').attr('x1', xv).attr('x2', x2).attr('y1', y + barH / 2).attr('y2', y + barH / 2)
+                .style('stroke', color).attr('stroke-width', 2);
+              gEl.append('circle').attr('cx', xv).attr('cy', y + barH / 2).attr('r', 5.5)
+                .style('fill', color).style('stroke', 'var(--color-panel)').attr('stroke-width', 2);
+              gEl.append('text').attr('class', 'st-val').attr('x', Math.max(xv, x2) + 9).attr('y', y + barH / 2).attr('dy', '0.35em').text(opt.fmt(d.v));
+            } else {
+              const x0 = x(0), r = Math.min(4, (xv - x0) / 2);
+              gEl.append('path').style('fill', color)
+                .attr('d', `M${x0},${y}H${xv - r}Q${xv},${y} ${xv},${y + r}V${y + barH - r}Q${xv},${y + barH} ${xv - r},${y + barH}H${x0}Z`);
+              gEl.append('text').attr('class', 'st-val').attr('x', xv + 6).attr('y', y + barH / 2).attr('dy', '0.35em').text(opt.fmt(d.v));
+            }
+          }
+          // hit target: the whole row, wider than the mark
+          gEl.append('rect').attr('x', 0).attr('y', y - inner / 2).attr('width', width).attr('height', barH + inner)
+            .attr('fill', 'transparent')
+            .on('pointermove', (ev) => show(ev, g, d)).on('pointerleave', hide);
+        });
+      });
+    }
+    return { TIERS, FMT, chart, row };
+  })();
+
+  // Legend swatches take the series colors (style only)
+  document.querySelectorAll('[data-swatch]').forEach((s) => {
+    const k = s.getAttribute('data-swatch');
+    s.style.background = k === 'muted' ? 'var(--cds-chart-muted)' : dash.colors[+k];
+  });
+</script>
+
+<script>
+  // Inline figures: each element names its row (data-where key=...) and field.
+  dash.draw('val', (el) => {
+    const d = dash.data(el.getAttribute('data-source'));
+    if (d.status !== 'ok') { el.textContent = '—'; return; }
+    const key = decodeURIComponent((el.getAttribute('data-where') || '').replace(/^key=/, ''));
+    const r = d.data.find((x) => x.key === key);
+    const v = r ? r[el.getAttribute('data-field')] : null;
+    el.textContent = v == null ? '—' : ST.FMT[el.getAttribute('data-fmt')](+v);
+  });
+
+  const C = () => dash.colors;
+  dash.draw('chart-seq', (el) => ST.chart(el, {
+    aria: 'Sequential 1 MiB read and write throughput in MB/s for the Platinum, Gold and Silver tiers',
+    fmt: ST.FMT.mbps,
+    series: [
+      { label: 'Read', color: C()[0], test: 'seq_read_1m', field: 'mbps' },
+      { label: 'Write', color: C()[1], test: 'seq_write_1m', field: 'mbps' },
+    ],
+  }));
+  dash.draw('chart-iops-load', (el) => ST.chart(el, {
+    aria: 'Random 4K read and write IOPS at 32 requests in flight times 4 jobs, log scale, per tier',
+    fmt: ST.FMT.iops, log: true,
+    series: [
+      { label: 'Read', color: C()[0], test: 'rand_read_4k_q32t4', field: 'iops' },
+      { label: 'Write', color: C()[1], test: 'rand_write_4k_q32t4', field: 'iops' },
+    ],
+    tipExtra: (d) => d.r && d.r.lat_mean_us != null ? `Mean latency ${ST.FMT.us(+d.r.lat_mean_us)}` : null,
+  }));
+  dash.draw('chart-iops-qd1', (el) => ST.chart(el, {
+    aria: 'Random 4K read and write IOPS at queue depth 1, log scale, per tier',
+    fmt: ST.FMT.iops, log: true,
+    series: [
+      { label: 'Read', color: C()[0], test: 'rand_read_4k_q1t1', field: 'iops' },
+      { label: 'Write', color: C()[1], test: 'rand_write_4k_q1t1', field: 'iops' },
+    ],
+  }));
+  dash.draw('chart-latency', (el) => ST.chart(el, {
+    aria: 'Random 4K read and write latency at queue depth 1 in microseconds, mean and 99th percentile, log scale, per tier',
+    fmt: ST.FMT.us, log: true, whisker: 'lat_p99_us',
+    series: [
+      { label: 'Read', color: C()[0], test: 'rand_read_4k_q1t1', field: 'lat_mean_us' },
+      { label: 'Write', color: C()[1], test: 'rand_write_4k_q1t1', field: 'lat_mean_us' },
+    ],
+    tipExtra: (d) => d.r ? `p50 ${ST.FMT.us(+d.r.lat_p50_us)} · p99 ${ST.FMT.us(+d.r.lat_p99_us)} · p99.9 ${ST.FMT.us(+d.r.lat_p999_us)}` : null,
+  }));
+  dash.draw('chart-aged', (el) => ST.chart(el, {
+    aria: 'Sequential 1 MiB read throughput on fresh data and after random writes, MB/s, per tier',
+    fmt: ST.FMT.mbps,
+    series: [
+      { label: 'Fresh data', color: C()[0], test: 'seq_read_1m', field: 'mbps' },
+      { label: 'After random writes', color: 'var(--cds-chart-muted)', test: 'seq_read_1m_after_rand', field: 'mbps' },
+    ],
+  }));
+
+  // Tables
+  dash.draw('hw-rows', (tb) => {
+    const d = dash.data('hardware');
+    tb.replaceChildren();
+    if (d.status !== 'ok') {
+      const tr = tb.insertRow(); const td = tr.insertCell(); td.colSpan = 8;
+      td.textContent = d.status === 'error' ? 'The drive details failed to load.' : '—';
+      return;
+    }
+    const cols = ['tier_label', 'device', 'model', 'media', 'interface', 'link', 'protocol', 'capacity_tb'];
+    d.data.forEach((r) => {
+      const tr = tb.insertRow();
+      cols.forEach((c) => {
+        const td = tr.insertCell();
+        if (c === 'capacity_tb') { td.className = 'num'; td.textContent = d3.format('.2f')(+r[c]); }
+        else td.textContent = r[c] ?? '';
+      });
+    });
+  });
+
+  dash.draw('all-rows', (tb) => {
+    const d = dash.data('summary');
+    tb.replaceChildren();
+    if (d.status !== 'ok') {
+      const tr = tb.insertRow(); const td = tr.insertCell(); td.colSpan = 7;
+      td.textContent = d.status === 'error' ? 'These results failed to load.' : '—';
+      return;
+    }
+    const f0 = d3.format(',.0f'), f1 = d3.format(',.1f');
+    d.data.forEach((r) => {
+      const tr = tb.insertRow();
+      tr.setAttribute('data-key', r.key);
+      const cells = [
+        [r.tier_label], [r.test_label],
+        [r.mbps == null ? '—' : f0(+r.mbps), 'num'], [r.iops == null ? '—' : f0(+r.iops), 'num'],
+        [r.lat_mean_us == null ? '—' : f1(+r.lat_mean_us), 'num'], [r.lat_p99_us == null ? '—' : f1(+r.lat_p99_us), 'num'],
+        [r.iops_cv_pct == null ? '—' : f1(+r.iops_cv_pct), 'num'],
+      ];
+      cells.forEach(([t, cls]) => { const td = tr.insertCell(); if (cls) td.className = cls; td.textContent = t; });
+    });
+  });
+</script>

@@ -1,0 +1,193 @@
+{
+  "facts": {
+    "collected_at": "2026-12-13T19:47:13-08:00",
+    "host": "spark-6c0f",
+    "kernel": "6.14.0-1015-nvidia",
+    "arch": "aarch64",
+    "fio": "fio-3.36",
+    "tiers": {
+      "platinum": {
+        "device": "/dev/nvme0n1",
+        "model": "SAMSUNG MZALC4T0HBL1-00B07",
+        "size_bytes": 4096805658624,
+        "rotational": false,
+        "transport": "nvme",
+        "link": "PCIe 32.0 GT/s PCIe x4 (max 32.0 GT/s PCIe x4)",
+        "link_gbps_raw": null,
+        "partitions": [
+          "nvme0n1   ",
+          "nvme0n1p1 vfat EFI /boot/efi",
+          "nvme0n1p2 ext4 root /"
+        ]
+      },
+      "gold": {
+        "device": "/dev/sdb",
+        "model": "CT4000X10PROSSD9",
+        "size_bytes": 4000787030016,
+        "rotational": false,
+        "transport": "usb",
+        "link": "USB 3.2 Gen 2x2 (20 Gbps)",
+        "usb_port": "4-1",
+        "usb_driver": "uas",
+        "partitions": [
+          "sdb   ",
+          "sdb1 ext4 Micron\\x20X10\\x204\\x20TB /mnt/external/micron-x10"
+        ]
+      },
+      "silver": {
+        "device": "/dev/sda",
+        "model": "Backup+ Hub BK",
+        "size_bytes": 8001563221504,
+        "rotational": true,
+        "transport": "usb",
+        "link": "USB 3.2 Gen 1 (5 Gbps)",
+        "usb_port": "2-1.1",
+        "usb_driver": "uas",
+        "partitions": [
+          "sda   ",
+          "sda1 ext4 Seagate\\x208\\x20TB\\x20HDD /mnt/external/dgx1-backup"
+        ]
+      }
+    }
+  },
+  "results": {
+    "gold": {
+      "seq_read_1m": {
+        "mbps": {
+          "mean": 1470.5550882,
+          "min": 1469.903184,
+          "max": 1470.867438,
+          "cv_pct": 0.025679003738130476,
+          "n": 5
+        },
+        "iops": {
+          "mean": 1401.6610578,
+          "min": 1401.059364,
+          "max": 1401.928939,
+          "cv_pct": 0.024564384238120632,
+          "n": 5
+        },
+        "lat_mean_us": {
+          "mean": 11410.218988469,
+          "min": 11407.941442053,
+          "max": 11414.990606495001,
+          "cv_pct": 0.02442594674840553,
+          "n": 5
+        },
+        "lat_p50_us": {
+          "mean": 11337.728,
+          "min": 11337.728,
+          "max": 11337.728,
+          "cv_pct": 0.0,
+          "n": 5
+        },
+        "lat_p99_us": {
+          "mean": 12517.376,
+          "min": 12386.304,
+          "max": 12648.448,
+          "cv_pct": 0.7404259488864379,
+          "n": 5
+        },
+        "lat_p999_us": {
+          "mean": 13277.593600000002,
+          "min": 12648.448,
+          "max": 14876.672,
+          "cv_pct": 6.853526143222025,
+          "n": 5
+        }
+      }
+    },
+    "platinum": {
+      "seq_read_1m": {
+        "mbps": {
+          "mean": 13238.825068200002,
+          "min": 13199.517885,
+          "max": 13262.793119,
+          "cv_pct": 0.22197008163864212,
+          "n": 5
+        },
+        "iops": {
+          "mean": 12624.747525,
+          "min": 12587.241276,
+          "max": 12647.635236,
+          "cv_pct": 0.2219846756066352,
+          "n": 5
+        },
+        "lat_mean_us": {
+          "mean": 1266.9874801846,
+          "min": 1264.695578265,
+          "max": 1270.729421538,
+          "cv_pct": 0.22138133102925198,
+          "n": 5
+        },
+        "lat_p50_us": {
+          "mean": 1236.992,
+          "min": 1236.992,
+          "max": 1236.992,
+          "cv_pct": 0.0,
+          "n": 5
+        },
+        "lat_p99_us": {
+          "mean": 1764.5567999999998,
+          "min": 1744.896,
+          "max": 1794.048,
+          "cv_pct": 1.210622545070131,
+          "n": 5
+        },
+        "lat_p999_us": {
+          "mean": 3119.5135999999998,
+          "min": 2473.984,
+          "max": 5537.792,
+          "cv_pct": 43.34431257904145,
+          "n": 5
+        }
+      }
+    },
+    "silver": {
+      "seq_read_1m": {
+        "mbps": {
+          "mean": 197.6078952,
+          "min": 196.891903,
+          "max": 198.311505,
+          "cv_pct": 0.31476418180175786,
+          "n": 5
+        },
+        "iops": {
+          "mean": 187.70665200000002,
+          "min": 187.023851,
+          "max": 188.377652,
+          "cv_pct": 0.31601394528327803,
+          "n": 5
+        },
+        "lat_mean_us": {
+          "mean": 85042.0694453014,
+          "min": 84740.109745919,
+          "max": 85353.742496685,
+          "cv_pct": 0.31483203576321606,
+          "n": 5
+        },
+        "lat_p50_us": {
+          "mean": 84410.368,
+          "min": 84410.368,
+          "max": 84410.368,
+          "cv_pct": 0.0,
+          "n": 5
+        },
+        "lat_p99_us": {
+          "mean": 109681.0496,
+          "min": 92798.976,
+          "max": 137363.456,
+          "cv_pct": 19.605464405156503,
+          "n": 5
+        },
+        "lat_p999_us": {
+          "mean": 153301.8112,
+          "min": 141557.76,
+          "max": 162529.28,
+          "cv_pct": 7.081903751324092,
+          "n": 5
+        }
+      }
+    }
+  }
+}

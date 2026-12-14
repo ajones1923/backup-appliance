@@ -40,6 +40,25 @@ else
   bad "no nightly snapshot found under $SNAP_ROOT"
 fi
 
+# 1b) Every storage tier made it into the newest snapshot ----------------------
+if [ -n "${LATEST:-}" ] && [ -f "$LATEST/.layout.json" ]; then
+  while IFS=$'\t' read -r tier status src; do
+    if [ "$status" = "ok" ] && [ -n "$(ls -A "$LATEST/$tier" 2>/dev/null | head -1)" ]; then
+      ok "tier $tier captured in $(basename "$LATEST") (from $src)"
+    else
+      bad "tier $tier is '$status' in $(basename "$LATEST") (from $src)"
+    fi
+  done < <(python3 -c "
+import json, sys
+for k, v in json.load(open(sys.argv[1]))['tiers'].items():
+    print(f\"{k}\t{v.get('status')}\t{v.get('path')}\")" "$LATEST/.layout.json")
+  mem="$LATEST/platinum/.claude/projects/-home-adam/memory"
+  if ls "$mem"/*.md >/dev/null 2>&1; then ok "Claude memory present ($(ls "$mem"/*.md | wc -l) files)"
+  else bad "Claude memory missing from $(basename "$LATEST")/platinum"; fi
+elif [ -n "${LATEST:-}" ]; then
+  bad "$(basename "$LATEST") has no .layout.json (pre-tier snapshot: Platinum/Gold not covered)"
+fi
+
 # 2) Named-volume dumps restore + validate (non-destructive) -------------------
 verify_dump() { # <tarball> <relative-path-that-must-exist> <label>
   local tar="$1" must="$2" label="$3" dest="$SCRATCH/$(basename "$1" .tar.gz)"
@@ -59,7 +78,10 @@ cat <<'RUNBOOK'
 
 == Dead-Spark recovery runbook (manual) ==
   1. Reinstall OS + Docker on replacement hardware.
-  2. Restore the tree:   rsync -a <external>/dgx1-backup/<latest>/  /home/adam/projects/
+  2. Restore the tiers from the Silver drive (Seagate 8 TB HDD):
+        rsync -a <silver>/<latest>/platinum/  /home/adam/
+        rsync -a <silver>/<latest>/gold/      /mnt/external/micron-x10/   # Micron X10 mounted first
+        crontab <silver>/<latest>/_system/crontab.txt
   3. Recreate infra:     (rag-chat) docker compose up -d milvus   # embedEtcd.yaml fix is in the tree
   4. Restore named-volume DBs from the dumps in hcls-ai-factory/backups/volume-dumps/:
         docker volume create rag-chat-pipeline_milvus_data

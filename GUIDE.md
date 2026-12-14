@@ -23,29 +23,43 @@
 
 ## 1. System Overview
 
-This backup system creates incremental snapshots of `/home/adam/projects/` to an external 5.5 TB drive. It uses **rsync with hard links**, meaning only changed files consume additional disk space. A web-based dashboard provides real-time monitoring, manual backup/restore controls, and per-snapshot change visualization.
+The DGX Spark uses a three-tier storage layout, and this appliance protects the two working tiers by copying them to the third:
+
+| Tier | Device | Mounted at | Role |
+|---|---|---|---|
+| **Platinum** | Internal 4 TB NVMe | `/` (backed up: `/home/adam`) | Hot: OS, projects, models |
+| **Gold** | Micron X10 4 TB NVMe Drive (external SSD) | `/mnt/external/micron-x10` | Warm working data |
+| **Silver** | Seagate 8 TB HDD (external) | `/mnt/external/dgx1-backup` | Backup of Platinum + Gold |
+
+Each nightly snapshot holds one folder per tier. It uses **rsync with hard links**, so unchanged files point at the previous snapshot and only changes consume space. A web dashboard provides real-time monitoring, manual backup/restore controls, and per-snapshot change visualization. Both external drives are mounted **by UUID** in `/etc/fstab` (never `/dev/sdX`, which changes when drives are replugged).
 
 **Key features:**
-- Incremental backups via hard-link deduplication
+- Incremental backups via hard-link deduplication, per tier
 - Web dashboard at `http://<dgx-ip>:8580`
 - Real-time progress monitoring with speed/throughput charts
 - Scheduled backups (configurable from the dashboard; default: daily at 2 AM)
-- 30-day retention with auto-cleanup (simple or tiered)
+- 30-day retention plus a free-space guard (oldest snapshots are removed first until 10% of Silver is free)
 - Per-snapshot change maps showing added/modified/deleted files
-- One-click restore to any snapshot
+- Restore whole tiers (with an automatic safety snapshot first) or selected files
+- An unplugged Gold drive is reported (exit 3 + notification), not backed up as empty
 
 **Architecture:**
 
 ```
-/home/adam/projects/          (source - what gets backed up)
-        |
-        v  rsync --link-dest
-/mnt/external/dgx1-backup/   (external drive - 5.5 TB)
-  ├── 2026-03-02_14-16-38/    (snapshot 1)
-  ├── 2026-03-02_16-00-01/    (snapshot 2)
+Platinum  /home/adam/                 Gold  /mnt/external/micron-x10/
+        \                                 /
+         v  rsync --link-dest (per tier) v
+Silver  /mnt/external/dgx1-backup/   (Seagate 8 TB HDD)
+  ├── 2026-12-14_02-00-01/
+  │     ├── platinum/        (copy of /home/adam)
+  │     ├── gold/            (copy of the Micron X10)
+  │     ├── _system/crontab.txt
+  │     └── .layout.json     (which source each folder came from)
   ├── latest -> (symlink to newest)
   └── backup.log
 ```
+
+Tier definitions live in `tiers.py` (override with a `sources` list in `config.json`). Exclude patterns in `config.json` that start with `/` are anchored to each tier's root, e.g. `/projects/marketing-assistant/data/pgdata` or `/.cache/`. Snapshots taken before December 2026 (on the old WD 6 TB drive) have no `.layout.json`; the dashboard treats their root as a copy of `/home/adam/projects/`.
 
 ---
 
