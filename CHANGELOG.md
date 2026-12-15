@@ -5,6 +5,7 @@
 - Machine-specific details are no longer in the repository. Defaults are generic (`/mnt/backup`, `/mnt/ssd`, "External SSD"); the docs use generic drive names. Existing installs that relied on the old defaults should set `backup_dst` and `sources` in `config.json` before upgrading.
 - The Physical and Logical page reads this machine's hardware, links and measured speeds from an optional local `site/architecture.json`, and the schedule and retention from `config.json`, through a new `/api/architecture` endpoint.
 - `bench/` (storage benchmarks) is no longer tracked.
+- Insights: the Live I/O chart adds **1 day** and **1 week** views. Each minute of I/O is averaged, with its busiest 2-second sample, into `.insights_io.jsonl` (kept 7 days) and served by `/api/insights/io-history` as 5-minute (day) or 30-minute (week) buckets.
 
 ## 1.2.0 (2026-12-14)
 

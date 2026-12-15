@@ -16,6 +16,7 @@ site/
 # State written by the portal and by copper.sh
 .insights_usage.json
 .insights_space.json
+.insights_io.jsonl
 copper.log
 .copper_state.json
 .copper_status.json

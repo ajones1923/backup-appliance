@@ -799,7 +799,7 @@ def _own_state_excludes(tier_path: str) -> list[str]:
         return []
     out = []
     for f in ("config.json", ".insights_usage.json", ".insights_space.json",
-              ".copper_state.json", ".copper_status.json", "copper.log"):
+              ".insights_io.jsonl", ".copper_state.json", ".copper_status.json", "copper.log"):
         out += ["--exclude", f"/{rel}/{f}"]
     return out
 

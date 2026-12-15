@@ -3,13 +3,14 @@
 Three background samplers, all cheap and all started once with the app:
 
   live     every 2 s, /proc/diskstats for each tier's disk -> MB/s, IOPS, busy %.
-           Kept in memory for 30 minutes.
+           Kept in memory for 30 minutes. Each minute is also averaged (with its peak
+           2-second sample) into .insights_io.jsonl, kept 7 days, for the 1-day and 1-week views.
   usage    every hour, used/total for Platinum, Gold and Silver -> .insights_usage.json
            (next to app.py, so it survives the Silver drive being unplugged). 180 days.
   space    every 12 hours (or on demand), `du` of Platinum and Gold three levels deep at
            idle I/O priority -> .insights_space.json, with the previous scan kept for growth.
 
-Endpoints: GET /api/insights/live, GET /api/insights/overview, POST /api/insights/scan.
+Endpoints: GET /api/insights/live, GET /api/insights/io-history, GET /api/insights/overview, POST /api/insights/scan.
 """
 import json
 import os
@@ -26,10 +27,14 @@ router = APIRouter()
 HERE = Path(__file__).resolve().parent
 USAGE_FILE = HERE / ".insights_usage.json"
 SPACE_FILE = HERE / ".insights_space.json"
+IO_FILE = HERE / ".insights_io.jsonl"
 BENCH_DIR = HERE / "bench" / "page" / "data"
 
 LIVE_INTERVAL = 2.0
 LIVE_POINTS = 900            # 30 minutes
+IO_STEP = 60                 # one-minute averages on disk
+IO_KEEP = 7 * 86400
+IO_FIELDS = ("r", "w", "ri", "wi", "u")
 USAGE_EVERY = 3600
 USAGE_KEEP_DAYS = 180
 SPACE_EVERY = 12 * 3600
@@ -38,6 +43,8 @@ SECTOR = 512
 
 _live = deque(maxlen=LIVE_POINTS)
 _live_lock = threading.Lock()
+_io = deque(maxlen=IO_KEEP // IO_STEP + 60)   # one-minute rows, newest last
+_io_lock = threading.Lock()
 _started = False
 _scan_lock = threading.Lock()
 _scan_state = {"running": False, "started_at": None, "error": None}
@@ -113,8 +120,90 @@ def _read_temps():
 
 
 # ---------------------------------------------------------------- samplers
+def _io_add(acc: dict | None, point: dict) -> dict:
+    """Fold one 2-second sample into the current minute; write the minute out when it ends."""
+    m = int(point["t"] // IO_STEP * IO_STEP)
+    if acc and acc["t"] != m:
+        _io_flush(acc)
+        acc = None
+    acc = acc or {"t": m, "tiers": {}}
+    for name, v in point.items():
+        if name == "t":
+            continue
+        a = acc["tiers"].setdefault(name, {"n": 0, **{k: 0.0 for k in IO_FIELDS}, "pr": 0.0, "pw": 0.0})
+        a["n"] += 1
+        for k in IO_FIELDS:
+            a[k] += v[k]
+        a["pr"], a["pw"] = max(a["pr"], v["r"]), max(a["pw"], v["w"])
+    return acc
+
+
+def _io_flush(acc: dict):
+    row = {"t": acc["t"]}
+    for name, a in acc["tiers"].items():
+        n = a["n"] or 1
+        row[name] = {**{k: round(a[k] / n, 2) for k in IO_FIELDS}, "pr": a["pr"], "pw": a["pw"]}
+    with _io_lock:
+        _io.append(row)
+    try:
+        with open(IO_FILE, "a") as f:
+            f.write(json.dumps(row) + "\n")
+    except OSError:
+        pass
+
+
+def _io_load():
+    """Read the saved minutes back in at start-up and rewrite the file without rows past 7 days."""
+    cutoff = time.time() - IO_KEEP
+    rows = []
+    try:
+        with open(IO_FILE) as f:
+            for line in f:
+                try:
+                    r = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(r, dict) and r.get("t", 0) >= cutoff:
+                    rows.append(r)
+    except OSError:
+        return
+    with _io_lock:
+        _io.extend(rows)
+    try:
+        tmp = IO_FILE.with_suffix(".tmp")
+        tmp.write_text("".join(json.dumps(r) + "\n" for r in rows))
+        tmp.replace(IO_FILE)
+    except OSError:
+        pass
+
+
+def io_buckets(rows: list[dict], t0: float, step: int) -> list[dict]:
+    """Average one-minute rows into step-second buckets; peaks stay peaks. Bucket t = its start."""
+    out, cur = [], None
+    for r in rows:
+        if r["t"] < t0:
+            continue
+        b = int(t0 + (r["t"] - t0) // step * step)
+        if not cur or cur["t"] != b:
+            cur = {"t": b, "_n": {}}
+            out.append(cur)
+        for name, v in r.items():
+            if name == "t":
+                continue
+            a = cur.setdefault(name, {**{k: 0.0 for k in IO_FIELDS}, "pr": 0.0, "pw": 0.0})
+            cur["_n"][name] = cur["_n"].get(name, 0) + 1
+            for k in IO_FIELDS:
+                a[k] += v.get(k, 0)
+            a["pr"], a["pw"] = max(a["pr"], v.get("pr", 0)), max(a["pw"], v.get("pw", 0))
+    for b in out:
+        for name, n in b.pop("_n").items():
+            b[name] = {k: (round(x / n, 2) if k in IO_FIELDS else x) for k, x in b[name].items()}
+    return out
+
+
 def _live_loop():
     prev, prev_t = None, None
+    minute = None
     while True:
         try:
             dm = device_map()
@@ -136,6 +225,7 @@ def _live_loop():
                     }
                 with _live_lock:
                     _live.append(point)
+                minute = _io_add(minute, point)
             prev, prev_t = stats, now
             if int(now) % 30 < LIVE_INTERVAL:
                 _read_temps()
@@ -274,6 +364,7 @@ def start():
         return
     _started = True
     _read_temps()
+    _io_load()
     for fn in (_live_loop, _usage_loop, _space_loop):
         threading.Thread(target=fn, daemon=True, name=f"insights-{fn.__name__}").start()
 
@@ -363,6 +454,19 @@ def live(since: float = 0, window: int = 600):
     labels = {t["name"]: t["label"] for t in tier_list()}
     return {"interval": LIVE_INTERVAL, "now": time.time(), "devices": device_map(), "labels": labels,
             "temps": {k: v for k, v in _temps.items()}, "points": pts}
+
+
+@router.get("/api/insights/io-history")
+def io_history(window: int = 86400):
+    """Averaged I/O for the 1-day (5-minute buckets) and 1-week (30-minute buckets) views."""
+    window = max(3600, min(IO_KEEP, window))
+    step = 300 if window <= 86400 else 1800
+    now = time.time()
+    t0 = (now - window) // step * step
+    with _io_lock:
+        rows = list(_io)
+    return {"step": step, "now": now, "t0": t0, "first": rows[0]["t"] if rows else None,
+            "labels": {t["name"]: t["label"] for t in tier_list()}, "points": io_buckets(rows, t0, step)}
 
 
 @router.get("/api/insights/overview")
