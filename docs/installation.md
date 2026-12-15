@@ -29,14 +29,14 @@ Set up the appliance on a DGX Spark (or any Ubuntu 22.04/24.04 machine) with one
 3. Mount it **by UUID**. Device names like `/dev/sda` change when drives are replugged, and a backup written to the wrong disk is the worst kind of failure:
    ```bash
    UUID=$(sudo blkid -s UUID -o value /dev/sdX1)
-   sudo mkdir -p /mnt/external/dgx1-backup
-   echo "UUID=$UUID /mnt/external/dgx1-backup ext4 defaults,nofail,x-systemd.device-timeout=10s 0 2" | sudo tee -a /etc/fstab
-   sudo systemctl daemon-reload && sudo mount /mnt/external/dgx1-backup
-   sudo chown "$USER": /mnt/external/dgx1-backup
+   sudo mkdir -p /mnt/backup
+   echo "UUID=$UUID /mnt/backup ext4 defaults,nofail,x-systemd.device-timeout=10s 0 2" | sudo tee -a /etc/fstab
+   sudo systemctl daemon-reload && sudo mount /mnt/backup
+   sudo chown "$USER": /mnt/backup
    ```
    `nofail` lets the machine boot when the drive is unplugged; the backup then refuses to run and notifies you, rather than writing to the internal disk.
 
-Do the same for any **extra source drive** (for example a "Gold" SSD at `/mnt/external/micron-x10`).
+Do the same for any **extra source drive** (for example a "Gold" SSD at `/mnt/ssd`).
 
 ## 2. Install the Appliance
 
@@ -47,8 +47,8 @@ cd ~/backup-appliance
 ```
 
 `install.sh` checks the tools it needs, creates `venv/` with the pinned dependencies, and asks two questions:
-1. **Where is the backup drive mounted?** It lists your mounted drives; default `/mnt/external/dgx1-backup`.
-2. **What should be protected?** Default: your home folder (tier `platinum`), plus optionally a second drive as `name=path` (for example `gold=/mnt/external/micron-x10`).
+1. **Where is the backup drive mounted?** It lists your mounted drives; default `/mnt/backup`.
+2. **What should be protected?** Default: your home folder (tier `platinum`), plus optionally a second drive as `name=path` (for example `gold=/mnt/ssd`).
 
 It writes `config.json` (mode 600), validates it, shows what the first backup would do, and starts the portal as a systemd **user** service on `127.0.0.1:8580`. It never formats, mounts or writes to a drive, and doesn't edit your crontab; the portal's **Schedule** card does that.
 

@@ -6,7 +6,7 @@ Two passes, both called by backup.sh:
   retention.py space <backup_dst> <config.json> [keep_name]
       Run BEFORE a backup. Deletes the oldest unpinned snapshots until the drive
       has at least retention.min_free_pct percent free (default 10). Full copies of
-      Platinum + Gold can approach the Seagate's capacity, so age alone is not
+      Platinum + Gold can approach the backup drive's capacity, so age alone is not
       enough to guarantee room for tonight's snapshot.
 
   retention.py age <backup_dst> <config.json> [keep_name]

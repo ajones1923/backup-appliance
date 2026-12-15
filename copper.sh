@@ -2,8 +2,8 @@
 # Copper tier: encrypted offsite copy of Platinum + Gold in Google Drive (restic over rclone).
 #
 #   Platinum  ~ (home folder)            internal NVMe
-#   Gold      /mnt/external/micron-x10   Micron X10 4 TB external SSD
-#   Silver    /mnt/external/dgx1-backup  local snapshots (backup.sh)
+#   Gold      /mnt/ssd                   external SSD
+#   Silver    /mnt/backup                local snapshots (backup.sh)
 #   Copper    rclone remote "copper:"    Google Drive, restic repo, encrypted client-side
 #
 # Reads the live tiers (same tier list and excludes as backup.sh), so restic can use

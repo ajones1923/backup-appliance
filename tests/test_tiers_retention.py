@@ -23,7 +23,7 @@ def test_partial_snapshot_maps_to_no_tiers(tmp_path):
 
 def test_legacy_snapshot_detected_only_when_finished(tmp_path):
     snap = tmp_path / "2025-01-01_02-00-00"
-    (snap / "hcls").mkdir(parents=True)
+    (snap / "app").mkdir(parents=True)
     assert not tiers.is_legacy(snap)
     (snap / ".changes.json").write_text("{}")
     assert tiers.is_legacy(snap) and tiers.is_complete(snap)

@@ -21,8 +21,8 @@ By the end you'll be able to:
 | Tier | What | Role | Changes |
 |---|---|---|---|
 | **Platinum** | Internal NVMe in the Spark: home folder, projects | **Live data** (fastest) | constantly |
-| **Gold** | External SSD (Micron X10): large project data | **Live data** | constantly |
-| **Silver** | External 8 TB HDD | **Backup** of Platinum + Gold, one folder per night | nightly at 02:00 |
+| **Gold** | External SSD: large project data | **Live data** | constantly |
+| **Silver** | External HDD | **Backup** of Platinum + Gold, one folder per night | nightly at 02:00 |
 | **Copper** | Google Drive, encrypted | **Offsite backup** of Platinum + Gold | once a day |
 
 Platinum and Gold are the data you work on. Silver and Copper exist only to get it back.
@@ -53,11 +53,11 @@ Every night the backup creates **one folder** on Silver, named after the time it
 ### 1.4 Why 30 Complete Copies Fit on One Drive
 
 Files that didn't change since the night before aren't copied again. The new folder gets a **hard link**: a second name for the same data already on the drive. So:
-- night 1 costs the full size (about 2.4 TB here)
+- night 1 costs the full size (for example, 2 TB)
 - each later night costs only what changed (often a few GB)
 - every folder still looks and behaves like a full copy
 
-> **Consequence to remember:** deleting one night's folder frees only what was unique to that night, not 2.4 TB.
+> **Consequence to remember:** deleting one night's folder frees only what was unique to that night, not the full size.
 
 ### 1.5 What Is Not Backed Up, on Purpose
 
@@ -128,7 +128,7 @@ Every lab is safe: nothing in it changes your live files unless the lab says so.
 3. Change the file: `echo "version 2" > ~/projects/restore-lab.txt`
 4. **Browse** the newest backup → `platinum/projects` → tick `restore-lab.txt` → **Restore Selected**.
 5. Check: `cat ~/projects/restore-lab.txt` shows `version 1`.
-6. The replaced "version 2" was kept: look in `/mnt/external/dgx1-backup/restore-overwritten/`.
+6. The replaced "version 2" was kept: look in `/mnt/backup/restore-overwritten/`.
 7. Clean up: `rm ~/projects/restore-lab.txt`
 
 ✔ **You've learned:** selective restore puts files back in their original place, and keeps what it replaced.
@@ -157,7 +157,7 @@ Read each line. It restores a random sample of files into a temporary folder and
 ### Lab 6: Rehearse Recovery Onto a New Spark (15 min)
 This is the most important lab. The recovery tool has a **preview mode** that changes nothing, so you can rehearse on the real machine.
 ```bash
-R=/mnt/external/dgx1-backup/recover.sh
+R=/mnt/backup/recover.sh
 bash $R check            # what a new machine would see
 bash $R home             # preview: what would be copied where
 bash $R system           # preview: the scheduled jobs, drives and services it would restore
@@ -183,10 +183,10 @@ Use the password **from your password manager**, not from the file on the machin
 Answer without looking; answers are below.
 
 1. A file was deleted on Tuesday afternoon. Which backup has it?
-2. Why doesn't deleting one backup folder free 2.4 TB?
+2. Why doesn't deleting one backup folder free the full size of the backup?
 3. The Postgres data folder is missing from the backup. Is that a problem?
 4. The Spark is dead. What must you choose, when setting up the new one, so everything goes back in the same place?
-5. A house fire took the Spark and the Seagate. What do you need to recover?
+5. A house fire took the Spark and the backup drive. What do you need to recover?
 6. You're about to try a risky upgrade. What do you do in the portal first?
 7. The portal shows a folder named `pre-restore-2026-12-16_10-31-07`. What is it?
 8. How do you know the backups are not just present but **restorable**?
@@ -218,7 +218,7 @@ Answer without looking; answers are below.
 | Back up right now | Portal → Backup Now |
 | Pause backups | Portal → Schedule → off (turn it back on afterward) |
 | Prove restorability | `./dr-drill.sh` |
-| Recover onto a new Spark | [recover-on-a-new-dgx-spark.md](recover-on-a-new-dgx-spark.md); tool: `bash /mnt/external/dgx1-backup/recover.sh check` |
+| Recover onto a new Spark | [recover-on-a-new-dgx-spark.md](recover-on-a-new-dgx-spark.md); tool: `bash /mnt/backup/recover.sh check` |
 | Recover after losing the drive too | [disaster-recovery.md](disaster-recovery.md) → Restore from Copper |
 | Something's wrong | [troubleshooting.md](troubleshooting.md) |
 

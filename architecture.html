@@ -45,16 +45,18 @@
 
   <section>
     <h2 class="section-h">The Four Tiers</h2>
-    <p class="section-sub">Each tier's role, hardware and link, with live capacity from this box and the measured speed of each drive.</p>
+    <p class="section-sub">Each tier's role, hardware and link, with live capacity from this machine and, when measured, the speed of each drive.</p>
     <div class="arch-tiers" id="arch-tiers"></div>
   </section>
 
-  <section class="card">
+  <section class="card" id="perf-card" hidden>
     <h2>Performance, Measured</h2>
-    <p class="sub">fio on this DGX Spark, December 13, 2026, mean of 5 rounds. Log scale: each grid line is 10 times the one before it. Hover a bar for the exact value.</p>
+    <p class="sub" id="perf-sub"></p>
     <div class="perf" id="perf"></div>
-    <h3 class="minor-h">Measured in Use</h3>
-    <div class="inuse" id="inuse"></div>
+    <div id="inuse-wrap" hidden>
+      <h3 class="minor-h">Measured in Use</h3>
+      <div class="inuse" id="inuse"></div>
+    </div>
   </section>
 
   <section class="card">
@@ -66,7 +68,7 @@
     </div>
   </section>
 </main>
-<footer>Speeds: fio, Dec 13, 2026, mean of 5 rounds. Copper is designed, not yet connected.</footer>
+<footer id="foot"></footer>
 <div class="tip" id="tip"></div>
 <script src="/static/architecture-icons.js"></script>
 <script src="/static/architecture.js"></script>

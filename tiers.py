@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Storage tiers backed up to the Silver tier (Seagate 8 TB HDD).
+"""Storage tiers backed up to the Silver tier (the backup drive).
 
     Platinum  ~ (home folder)             internal NVMe (DGX Spark)
-    Gold      /mnt/external/micron-x10    Micron X10 4 TB external SSD
+    Gold      /mnt/ssd                    external SSD
 
 Each snapshot holds one folder per tier (<snapshot>/platinum/, <snapshot>/gold/)
 plus a .layout.json recording which source each folder came from, so restore and
@@ -34,13 +34,13 @@ from pathlib import Path
 
 DEFAULT_SOURCES = [
     {"name": "platinum", "label": "Platinum", "path": "~", "mount": None,
-     "device": "Internal 4 TB NVMe"},
-    {"name": "gold", "label": "Gold", "path": "/mnt/external/micron-x10",
-     "mount": "/mnt/external/micron-x10", "device": "Micron X10 4 TB NVMe Drive"},
+     "device": "Internal drive"},
+    {"name": "gold", "label": "Gold", "path": "/mnt/ssd",
+     "mount": "/mnt/ssd", "device": "External SSD"},
 ]
 # Snapshots made before tiers existed were a copy of this folder (no .layout.json, no tier dirs).
 LEGACY_SOURCE = os.path.expanduser(os.environ.get("BACKUP_LEGACY_SOURCE", "~/projects"))
-DEFAULT_BACKUP_DST = "/mnt/external/dgx1-backup"
+DEFAULT_BACKUP_DST = "/mnt/backup"
 COMPLETE_FILE = ".complete"
 INPROGRESS_PREFIX = ".inprogress-"   # hidden work folder of a running (or interrupted) run
 LAYOUT_FILE = ".layout.json"
@@ -120,8 +120,8 @@ def is_complete(snapshot: Path) -> bool:
 def change_keys(path: str, tier_names: set[str]) -> tuple[str, str]:
     """(top, sub) grouping for the change map.
 
-    Tiered: platinum/projects/hcls/x -> ("platinum/projects", "hcls").
-    Legacy: hcls/sub/x -> ("hcls", "sub").
+    Tiered: platinum/projects/app/x -> ("platinum/projects", "app").
+    Legacy: app/sub/x -> ("app", "sub").
     """
     parts = Path(path).parts
     if not parts:

@@ -68,7 +68,7 @@ else
         echo "  Mounted drives (the backup drive should be an ext4 drive of its own):"
         findmnt -rn -o TARGET,FSTYPE,SIZE,AVAIL -t ext4,xfs,btrfs \
             | awk '$1 !~ "^/(boot|snap|var|run)" {printf "    %-40s %-6s size %-6s free %s\n", $1, $2, $3, $4}'
-        default_dst=/mnt/external/dgx1-backup
+        default_dst=/mnt/backup
         BACKUP_DST=$(ask "Backup drive mount point" "$default_dst")
     fi
     [ "${#SOURCES[@]}" -gt 0 ] || {

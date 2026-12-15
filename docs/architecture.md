@@ -5,7 +5,7 @@ How the appliance works inside: the tiers, what a snapshot is, how a backup run 
 ## Design Goals
 
 1. **Every backup is a complete, browsable folder tree.** No proprietary format, no database, no catalog needed to read it. Any Linux machine (`ls`, `cp`, a file manager) can recover files.
-2. **Cheap nightly versions.** Unchanged files are hard links into the previous backup, so a night with 20 GB of changes costs 20 GB, not 2.4 TB.
+2. **Cheap nightly versions.** Unchanged files are hard links into the previous backup, so a night with 20 GB of changes costs 20 GB, not the full size again.
 3. **Never make things worse.** A failed or interrupted run can't damage earlier backups, delete the newest good backup, or fill the system disk.
 4. **Loud failures, quiet success.** Every failure sends a notification; success sends nothing.
 5. **An offsite copy that the cloud provider can't read** (Copper: client-side encrypted).
@@ -16,12 +16,12 @@ How the appliance works inside: the tiers, what a snapshot is, how a backup run 
            ┌────────────────────────────── DGX Spark ───────────────────────────────┐
            │                                                                        │
            │  Platinum  /home/<user>            internal NVMe   hot, live data      │
-           │  Gold      /mnt/external/micron-x10   USB SSD       warm, live data     │
+           │  Gold      /mnt/ssd   USB SSD       warm, live data     │
            │                                                                        │
            └──────────────┬──────────────────────────────────────┬──────────────────┘
                           │ backup.sh (nightly, rsync --link-dest)│ copper.sh (daily, restic)
                           ▼                                       ▼
-           Silver  /mnt/external/dgx1-backup               Copper  Google Drive
+           Silver  /mnt/backup               Copper  Google Drive
            ext4 HDD, one folder per night                  encrypted restic repository
 ```
 
@@ -30,10 +30,10 @@ Tiers are defined in `tiers.py` (`DEFAULT_SOURCES`) and can be overridden with a
 ## Snapshot Layout on Silver
 
 ```
-/mnt/external/dgx1-backup/
+/mnt/backup/
 ├── 2026-12-15_02-00-01/            one snapshot (name = start time, local)
 │   ├── platinum/                   full tree of /home/<user>
-│   ├── gold/                       full tree of /mnt/external/micron-x10
+│   ├── gold/                       full tree of /mnt/ssd
 │   ├── _system/                    machine state that isn't a file in a tier
 │   │   ├── README.txt              what this folder is
 │   │   ├── crontab.txt             `crontab -l`
@@ -145,4 +145,3 @@ Designed to run **from the backup drive itself** on a new machine, so recovery d
 | `insights.py`, `insights.html`, `static/insights.{css,js}` | Storage Insights page |
 | `install.sh`, `uninstall.sh`, `deploy/` | Guided installation, removal, systemd unit template |
 | `contrib/` | Site-specific pre-backup hooks (database dumps), as examples |
-| `bench/` | Storage benchmark (fio) and report builders |

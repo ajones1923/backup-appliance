@@ -1,10 +1,10 @@
 {
-  "backup_dst": "/mnt/external/dgx1-backup",
+  "backup_dst": "/mnt/backup",
   "backup_label": "Silver (backup HDD)",
   "sources": [
     {"name": "platinum", "label": "Platinum", "path": "~", "device": "Internal NVMe"},
-    {"name": "gold", "label": "Gold", "path": "/mnt/external/micron-x10",
-     "mount": "/mnt/external/micron-x10", "device": "External SSD"}
+    {"name": "gold", "label": "Gold", "path": "/mnt/ssd",
+     "mount": "/mnt/ssd", "device": "External SSD"}
   ],
   "excludes": [
     "/.cache/",

@@ -22,10 +22,8 @@ copper.log
 .copper.lock
 *.tmp
 
-# Benchmark output: machine-specific (hostname, devices). Regenerate with bench/.
-bench/results/
-bench/report/
-bench/page/data/
+# Storage benchmarks: machine-specific (hostname, devices, results). Kept local, not published.
+bench/
 crontab.before-uninstall.txt
 
 # Architecture diagrams and screenshots are kept local, not published

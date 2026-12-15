@@ -3,21 +3,21 @@
 Start with `./backup.sh --check` and the end of the log:
 ```bash
 ./backup.sh --check
-tail -40 /mnt/external/dgx1-backup/backup.log
+tail -40 /mnt/backup/backup.log
 ```
 
 ## Backups
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| Notification "Backup drive … is not mounted" | Drive unplugged, powered off, or not in `/etc/fstab` | Plug in and power the drive; `sudo mount /mnt/external/dgx1-backup`. Mount by UUID (see installation.md) |
+| Notification "Backup drive … is not mounted" | Drive unplugged, powered off, or not in `/etc/fstab` | Plug in and power the drive; `sudo mount /mnt/backup`. Mount by UUID (see installation.md) |
 | Exit **3**, "tier skipped" | The Gold drive (or another tier with `mount`) wasn't mounted | Mount it; the next run backs it up again, hard-linked against its last copy |
 | Exit **23**, tier "incomplete" | Some folders can't be read by your user, often a container's database folder | The log lists them (`Permission denied`). Add them to `excludes` and dump the database instead (contrib/) |
 | Exit **4**, "canary missing" | A folder in `canary_paths` was empty in the snapshot | Check the folder exists and isn't excluded; fix `canary_paths` if it moved |
 | "Backup FAILED … no snapshot was kept" | rsync failed outright for a tier (I/O error, disk full, invalid option) | Read the rsync error just above in the log. Disk full: see "Space" below |
-| "SKIPPED - Another backup or a restore is already running" | Two runs would overlap | Nothing to do. If no backup is really running: `fuser -v /mnt/external/dgx1-backup/.backup.lock` |
+| "SKIPPED - Another backup or a restore is already running" | Two runs would overlap | Nothing to do. If no backup is really running: `fuser -v /mnt/backup/.backup.lock` |
 | The first backup is very slow | Millions of small files on a spinning disk; about 50–60 MB/s is normal | Let it finish. Later runs copy only changes |
-| Hidden `.inprogress-…` folders on the drive | A run was interrupted | They're removed automatically by the next run. Now: `python3 retention.py clean /mnt/external/dgx1-backup config.json` |
+| Hidden `.inprogress-…` folders on the drive | A run was interrupted | They're removed automatically by the next run. Now: `python3 retention.py clean /mnt/backup config.json` |
 | Moved a big folder between tiers, next backup huge | Hard links work only within a tier's own history | Expected once; plan for the space |
 
 ## Space
@@ -26,7 +26,7 @@ tail -40 /mnt/external/dgx1-backup/backup.log
 |---|---|
 | "Backup history shortened: Silver drive low on space" | The free-space guard deleted old snapshots. Add excludes for large regenerable data (model caches, datasets you can download again), shorten `keep_days`, or use a bigger drive |
 | Deleting a snapshot freed little | Normal: unchanged files are shared with other snapshots. Only that night's unique data is freed |
-| Drive fuller than expected | Portal → Insights → Space map; and `du -sh /mnt/external/dgx1-backup/latest/*/` |
+| Drive fuller than expected | Portal → Insights → Space map; and `du -sh /mnt/backup/latest/*/` |
 
 ## Portal
 

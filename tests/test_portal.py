@@ -164,3 +164,17 @@ def test_architecture_page_and_diagrams(portal):
     # Only the fixed names are served: no paths from the request.
     assert c.get("/architecture/diagram/..%2F..%2Fconfig.json.png").status_code == 404
     assert c.get("/architecture/diagram/other.png").status_code == 404
+
+
+def test_architecture_info_is_generic_without_site_file(portal, monkeypatch, tmp_path):
+    app, c = portal
+    monkeypatch.setattr(app, "SITE_ARCHITECTURE", tmp_path / "missing.json")
+    j = c.get("/api/architecture").json()
+    assert j["tiers"] == {} and j["measured"] == [] and j["benchmark"] is None
+    site = tmp_path / "architecture.json"
+    site.write_text('{"benchmark": "fio", "tiers": {"gold": {"hw": "SSD"}}, "measured": [["gold", "1", "x"]]}')
+    monkeypatch.setattr(app, "SITE_ARCHITECTURE", site)
+    j = c.get("/api/architecture").json()
+    assert j["tiers"]["gold"]["hw"] == "SSD" and j["benchmark"] == "fio" and len(j["measured"]) == 1
+    site.write_text("not json")
+    assert c.get("/api/architecture").json()["tiers"] == {}

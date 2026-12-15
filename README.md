@@ -92,7 +92,7 @@ tests/                                           pytest suite; only ever touches
 
 ## Status
 
-Version 1.1. Used nightly on a DGX Spark protecting about 2.4 TB across two drives. See [CHANGELOG.md](CHANGELOG.md).
+Version 1.1. Used nightly on a DGX Spark. See [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 

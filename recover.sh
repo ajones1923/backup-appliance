@@ -4,12 +4,12 @@
 # Plain-language guide: docs/recover-on-a-new-dgx-spark.md
 #
 # Run it straight from the backup drive, so it works before anything else is restored:
-#   bash "/media/$USER/Seagate 8 TB HDD/latest/platinum/projects/backup-appliance/recover.sh" check
+#   bash "/media/$USER/<backup drive>/latest/platinum/projects/backup-appliance/recover.sh" check
 #
 # Commands (every command that writes needs --apply; without it you only see what would happen):
 #   check                 Is this machine ready? Which backups are on the drive? How big are they?
 #   home    [--apply]     Copy the Platinum tier (your home folder) back to its original place.
-#   gold    [--apply]     Copy the Gold tier back to the Micron X10 (or the drive given with --to).
+#   gold    [--apply]     Copy the Gold tier back to its drive (or the drive given with --to).
 #   system  [--apply]     Restore the scheduled jobs (crontab) and turn on your background services.
 #                         Prints the few admin steps that need sudo (drive mounts, Docker access).
 #   verify                Compare the restored files with the backup (sizes and dates).
@@ -58,7 +58,7 @@ find_drive() {
     local d="$here"
     while [ "$d" != "/" ]; do is_backup_root "$d" && { echo "$d"; return; }; d="$(dirname "$d")"; done
     # 2. the usual places
-    for d in /mnt/external/dgx1-backup /media/"$USER"/* /mnt/*/ /mnt/external/*/; do
+    for d in /mnt/backup /media/"$USER"/* /mnt/*/ /mnt/external/*/; do
         d="${d%/}"; is_backup_root "$d" && { echo "$d"; return; }
     done
     die "could not find the backup drive. Plug it in, open it once in the Files app, then run: $PROG $CMD --drive /media/$USER/<drive name>"
@@ -115,7 +115,7 @@ restore_tier() {   # $1 tier name, $2 default destination
     echo "  To:   $dst"
     [ -d "$dst" ] || { [ "$APPLY" -eq 1 ] && mkdir -p "$dst" 2>/dev/null; } || true
     if [ "$1" = "gold" ] && [ -z "$TO" ] && ! mountpoint -q "$dst"; then
-        fail "$dst is not a mounted drive. Mount the Micron X10 (or a replacement SSD) there first,"
+        fail "$dst is not a mounted drive. Mount the Gold drive (or a replacement SSD) there first,"
         echo "     or choose another place with --to. See docs/recover-on-a-new-dgx-spark.md, Step 6."
         exit 1
     fi

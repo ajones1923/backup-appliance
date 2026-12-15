@@ -42,7 +42,7 @@ Portal → **Backup Now**. If a scheduled run is already going, you'll see it in
 ### Find and Restore a File
 1. **Search** (top of Snapshots) by file name, or **Browse** a backup.
 2. Tick what you need → **Restore selected**. It's copied back to its original place.
-3. Or copy it by hand: `cp -a /mnt/external/dgx1-backup/<night>/platinum/<path> <dest>`.
+3. Or copy it by hand: `cp -a /mnt/backup/<night>/platinum/<path> <dest>`.
 
 ### See What Changed Last Night
 **Changes** on a snapshot: added, modified and deleted counts per folder, plus a heatmap. **Diff** compares any two snapshots.
@@ -57,7 +57,7 @@ Portal → **Backup Now**. If a scheduled run is already going, you'll see it in
 **Active Job** → **Stop**. The run stops within seconds. Its unfinished copy was being written to a hidden `.inprogress-…` folder, so it never appears as a backup; the portal deletes it in the background, which can take a few minutes with millions of files.
 
 ### Unplug the Backup Drive Safely
-Make sure no job is running → **Drive Health** → **Eject**. Or from Terminal: `sudo umount /mnt/external/dgx1-backup`.
+Make sure no job is running → **Drive Health** → **Eject**. Or from Terminal: `sudo umount /mnt/backup`.
 
 ### Move Data Between Tiers
 Moving a big folder from Platinum to Gold (or back) makes the next backup copy it in full under the new tier, because hard links only work within a tier's history. Plan for one long night and the extra space. Leaving a symlink at the old location keeps scripts working, and the backup records the link in `_system/cross-tier-links.txt`.
@@ -76,7 +76,7 @@ Moving a big folder from Platinum to Gold (or back) makes the next backup copy i
 
 | Log | Contains |
 |---|---|
-| `/mnt/external/dgx1-backup/backup.log` | One line per step of every backup run, retention deletions, errors |
+| `/mnt/backup/backup.log` | One line per step of every backup run, retention deletions, errors |
 | `<snapshot>/.changes.txt` | Every file added, changed or deleted in that run |
 | `copper.log` (repo folder) | Copper runs: start, summary, errors, retention |
 | `journalctl --user -u backup-portal` | The portal itself |

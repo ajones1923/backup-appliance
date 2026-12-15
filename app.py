@@ -845,6 +845,30 @@ DIAGRAMS = {
 def serve_architecture(token: str | None = None):
     return _page("architecture.html", token)
 
+SITE_ARCHITECTURE = HERE / "site" / "architecture.json"   # optional, local only (site/ is gitignored)
+
+@app.get("/api/architecture")
+def architecture_info():
+    """What the Physical and Logical page shows about THIS machine: schedule and retention from
+    config.json, plus hardware, links and measured speeds from site/architecture.json if present."""
+    cfg = _load_config()
+    site: dict = {}
+    if SITE_ARCHITECTURE.is_file():
+        try:
+            site = json.loads(SITE_ARCHITECTURE.read_text())
+        except (OSError, ValueError):
+            site = {}
+    sched = cfg.get("schedule") or {}
+    ret = cfg.get("retention") or {}
+    return {
+        "tiers": site.get("tiers") if isinstance(site.get("tiers"), dict) else {},
+        "measured": site.get("measured") if isinstance(site.get("measured"), list) else [],
+        "benchmark": site.get("benchmark") if isinstance(site.get("benchmark"), str) else None,
+        "schedule": {"time": sched.get("time"), "enabled": sched.get("enabled")},
+        "keep_days": ret.get("keep_days") if ret.get("mode", "simple") == "simple" else None,
+        "backup_label": cfg.get("backup_label"),
+    }
+
 @app.get("/architecture/diagram/{name}.png")
 def architecture_diagram(name: str):
     if name not in DIAGRAMS:          # fixed names only: never a path from the request
@@ -1376,7 +1400,7 @@ def start_selective_restore(name: str, req: SelectiveRestoreRequest):
     """Copy chosen files/folders back to their tier's source. Never deletes anything.
 
     Paths are snapshot-relative as the browser shows them, e.g.
-    platinum/projects/hcls-ai-factory/README.md or gold/media.
+    platinum/projects/myproject/README.md or gold/media.
     """
     if not req.confirm:
         raise HTTPException(400, "Selective restore requires confirm=true")
@@ -1441,7 +1465,7 @@ def _inside_snapshot(name: str, path: str) -> tuple[Path, Path]:
 
 def _link_in_snapshot(snap: Path, link_target: str) -> str | None:
     """Where an absolute symlink's target lives inside this snapshot, if it points into a
-    tier (e.g. /mnt/external/micron-x10/ai/x -> gold/ai/x). Lets the browser follow links
+    tier (e.g. /mnt/ssd/ai/x -> gold/ai/x). Lets the browser follow links
     that, read literally, point at the live drive instead of the copy."""
     if not link_target.startswith("/"):
         return None

@@ -2,8 +2,8 @@
 # backup.sh: one snapshot of every storage tier onto the backup drive (Silver).
 #
 #   Platinum  ~ (home folder)            internal NVMe
-#   Gold      /mnt/external/micron-x10   external SSD (skipped, not emptied, when unplugged)
-#   Silver    backup_dst in config.json  this script's destination (default /mnt/external/dgx1-backup)
+#   Gold      /mnt/ssd                   external SSD (skipped, not emptied, when unplugged)
+#   Silver    backup_dst in config.json  this script's destination (default /mnt/backup)
 #
 # Each run writes ONE snapshot named after its start time, holding a folder per tier:
 #   <dst>/<date>/platinum/  <dst>/<date>/gold/  <dst>/<date>/_system/  .layout.json  .complete
@@ -266,7 +266,7 @@ This drive holds backups of $(hostname), made by backup-appliance.
 
   <date>_<time>/   one complete backup per folder, as of that moment (e.g. $DATE)
       platinum/    the home folder ($HOME)
-      gold/        the external SSD (/mnt/external/micron-x10), when it was connected
+      gold/        the external SSD (/mnt/ssd), when it was connected
       _system/     notes for rebuilding the machine (scheduled jobs, mounts, services)
   latest           shortcut to the newest backup
   RECOVERY.md      step-by-step: put everything back on a new DGX Spark

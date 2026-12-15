@@ -10,11 +10,11 @@ Environment overrides (mainly for tests): `BACKUP_CONFIG` (path to config.json),
 
 ```json
 {
-  "backup_dst": "/mnt/external/dgx1-backup",
+  "backup_dst": "/mnt/backup",
   "sources": [
     {"name": "platinum", "label": "Platinum", "path": "~", "device": "Internal NVMe"},
-    {"name": "gold", "label": "Gold", "path": "/mnt/external/micron-x10",
-     "mount": "/mnt/external/micron-x10", "device": "Micron X10 4 TB"}
+    {"name": "gold", "label": "Gold", "path": "/mnt/ssd",
+     "mount": "/mnt/ssd", "device": "External SSD"}
   ],
   "excludes": [
     "/.cache/",
@@ -38,7 +38,7 @@ Environment overrides (mainly for tests): `BACKUP_CONFIG` (path to config.json),
 ## Keys
 
 ### `backup_dst`
-Mount point of the backup drive (Silver). Default `/mnt/external/dgx1-backup`. **Must be a mountpoint**: if the drive is unplugged, the backup refuses to run instead of filling the internal disk.
+Mount point of the backup drive (Silver). Default `/mnt/backup`. **Must be a mountpoint**: if the drive is unplugged, the backup refuses to run instead of filling the internal disk.
 
 ### `sources`: What to Back Up
 A list of tiers. Each snapshot gets one folder per tier, named after `name`.
@@ -50,7 +50,7 @@ A list of tiers. Each snapshot gets one folder per tier, named after `name`.
 | `mount` | no | If set, the tier is **skipped** (and the run reports exit code 3) when this path isn't a mounted drive |
 | `label`, `device` | no | Display names in the portal |
 
-Default (when `sources` is absent): your home folder as `platinum`, plus `/mnt/external/micron-x10` as `gold`.
+Default (when `sources` is absent): your home folder as `platinum`, plus `/mnt/ssd` as `gold`.
 
 Each tier is copied with `rsync -x`: **other drives mounted inside a tier aren't followed**. A symlink from one tier into another is stored as a link and listed in `_system/cross-tier-links.txt`.
 
@@ -91,6 +91,25 @@ After a portal-started backup, compare a sample of files against the source.
 
 ### `notifications`
 Failures only. `email` uses SMTP with STARTTLS (`use_tls`). The password is stored in **plain text** in `config.json`, which should be mode `600`; prefer an app-specific password. `webhook` POSTs JSON `{"subject", "body", "timestamp", "text", "content"}` to `url`. `text` is what Slack incoming webhooks display, `content` is what Discord's display, and the rest is for your own receivers.
+
+## This Machine's Details (`site/architecture.json`)
+
+Optional, and kept out of git (`site/` is ignored). The **Physical and Logical** page (`/architecture`) shows generic tier descriptions unless this file adds your own hardware, links and measured speeds. Speeds are bytes per second, IOPS and seconds; tiers without `perf` are left out of the charts.
+
+```json
+{
+  "benchmark": "fio on this machine, mean of 5 rounds",
+  "tiers": {
+    "platinum": {"hw": "Internal 2 TB NVMe", "link": "PCIe",
+                 "perf": {"read": 7.0e9, "write": 5.0e9, "iops": 1.0e6, "lat": 80e-6}},
+    "silver":   {"hw": "External 8 TB HDD", "link": "USB, 5 Gbps"},
+    "copper":   {"status": "Connected"}
+  },
+  "measured": [["silver", "About 100 MB/s", "First full copy to the backup drive."]]
+}
+```
+
+Diagrams for the page go in `docs/diagrams/` (also ignored) as `1 - … Physical Architecture.png`, `2 - … Logical Architecture.png` and `3 - … Physical and Logical Architecture.png`; see `DIAGRAMS` in `app.py` for the exact names.
 
 ## Copper Settings
 Copper (offsite) is configured by environment variables of `copper.sh`. See [copper-offsite.md](copper-offsite.md).

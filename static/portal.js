@@ -1507,7 +1507,7 @@ async function openSettings() {
 
   // Drive rotation section
   html += '<div class="settings-section"><h4>Drive Rotation</h4>';
-  html += '<div class="settings-input-row"><input type="text" id="drive-primary" placeholder="Primary: /mnt/external/dgx1-backup"></div>';
+  html += '<div class="settings-input-row"><input type="text" id="drive-primary" placeholder="Primary: /mnt/backup"></div>';
   html += '<div class="settings-input-row"><input type="text" id="drive-secondary" placeholder="Secondary path (optional)"></div>';
   html += '<div class="settings-input-row"><select id="drive-mode"><option value="alternate">Alternate</option><option value="manual">Manual</option></select></div>';
   html += '<button class="btn-primary btn-sm" style="margin-top:6px" onclick="saveDrives()">Save Drive Config</button>';

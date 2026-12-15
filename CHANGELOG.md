@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Machine-specific details are no longer in the repository. Defaults are generic (`/mnt/backup`, `/mnt/ssd`, "External SSD"); the docs use generic drive names. Existing installs that relied on the old defaults should set `backup_dst` and `sources` in `config.json` before upgrading.
+- The Physical and Logical page reads this machine's hardware, links and measured speeds from an optional local `site/architecture.json`, and the schedule and retention from `config.json`, through a new `/api/architecture` endpoint.
+- `bench/` (storage benchmarks) is no longer tracked.
+
 ## 1.2.0 (2026-12-14)
 
 - Portal: a **Physical and Logical** page (`/architecture`) with the three architecture diagrams, a card per tier (hardware, link, live capacity, measured speed), log-scale performance charts, and the logical layers as searchable text. Linked from the Backup Manager and Insights headers.
