@@ -2,6 +2,14 @@
 
 How the appliance works inside: the tiers, what a snapshot is, how a backup run proceeds, and the safety rules each component follows. Read this before changing the code.
 
+## Diagrams
+
+![Physical architecture](diagrams/1%20-%20Backup%20Appliance%20-%20Physical%20Architecture.png)
+
+![Logical architecture](diagrams/2%20-%20Backup%20Appliance%20-%20Logical%20Architecture.png)
+
+![Physical and logical architecture](diagrams/3%20-%20Backup%20Appliance%20-%20Physical%20and%20Logical%20Architecture.png)
+
 ## Design Goals
 
 1. **Every backup is a complete, browsable folder tree.** No proprietary format, no database, no catalog needed to read it. Any Linux machine (`ls`, `cp`, a file manager) can recover files.

@@ -29,10 +29,27 @@
   <img src="docs/images/portal-browse.png" alt="Browsing a snapshot; a link into another drive opens that drive's copy in the same backup" width="49%">
 </p>
 
-<p align="center">
-  <img src="docs/diagrams/3%20-%20Backup%20Appliance%20-%20Physical%20and%20Logical%20Architecture.png" alt="Physical and logical architecture: live data on Platinum and Gold, nightly snapshots to Silver, an encrypted offsite copy to Copper, and measured performance per tier" width="100%">
-</p>
-<p align="center"><sub>More diagrams: <a href="docs/diagrams/1%20-%20Backup%20Appliance%20-%20Physical%20Architecture.png">physical</a> · <a href="docs/diagrams/2%20-%20Backup%20Appliance%20-%20Logical%20Architecture.png">logical</a> · sources in <a href="docs/diagrams/src">docs/diagrams/src</a></sub></p>
+## Architecture
+
+### Physical
+
+One NVIDIA DGX Spark, three storage tiers and one encrypted offsite copy: the hardware, how each drive connects, and what each one measured.
+
+<img src="docs/diagrams/1%20-%20Backup%20Appliance%20-%20Physical%20Architecture.png" alt="Physical architecture: the DGX Spark with Platinum internal NVMe, Gold USB-C SSD at 20 Gbps, Silver 8 TB HDD at 5 Gbps, Copper on Google Drive over the internet, each with measured sequential read and write, random 4K IOPS and read latency" width="100%">
+
+### Logical
+
+Seven layers, four tiers, one rule: never make things worse. The software from the web portal down to the runtime, with Observe and Recover alongside.
+
+<img src="docs/diagrams/2%20-%20Backup%20Appliance%20-%20Logical%20Architecture.png" alt="Logical architecture: Access, Schedule, Engine, Safety Guarantees, On the Backup Drive, Storage Tiers and Runtime layers, with Observe and Recover columns" width="100%">
+
+### Physical and Logical
+
+From live data to a nightly snapshot and an encrypted offsite copy: the data flow on top, the hardware and real transfer rates below.
+
+<img src="docs/diagrams/3%20-%20Backup%20Appliance%20-%20Physical%20and%20Logical%20Architecture.png" alt="Physical and logical architecture: live data on Platinum and Gold, nightly snapshots to Silver, an encrypted offsite copy to Copper, and measured performance per tier" width="100%">
+
+Speeds are fio on one DGX Spark, December 13, 2026, mean of 5 rounds. Copper is designed, not yet connected. The diagrams are rendered from HTML/SVG in [`docs/diagrams/src`](docs/diagrams/src); the portal shows them at `/architecture`. More detail: [docs/architecture.md](docs/architecture.md).
 
 ## What You Get
 
