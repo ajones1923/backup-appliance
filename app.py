@@ -1405,7 +1405,9 @@ def start_selective_restore(name: str, req: SelectiveRestoreRequest):
             lst = tempfile.NamedTemporaryFile("w", prefix="restore-", suffix=".txt", delete=False)
             lst.write("\n".join(inners) + "\n")
             lst.close()
-            filt = ["-r", f"--files-from={lst.name}"]
+            # Compare contents, not size + mtime: a file changed in the same second as the
+            # backup, at the same size, would otherwise be skipped and silently not restored.
+            filt = ["-r", "--checksum", f"--files-from={lst.name}"]
         # Files that get replaced are kept on the backup drive, not lost.
         keep = BACKUP_DST / "restore-overwritten" / stamp / (t["name"] or "projects")
         steps.append((f"Restoring {len(inners)} item(s) to {t['path']} (replaced files kept in {keep})",
