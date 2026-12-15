@@ -834,6 +834,26 @@ app.router.lifespan_context = _lifespan    # start the Insights samplers with th
 def serve_insights(token: str | None = None):
     return _page("insights.html", token)
 
+# --- Physical and Logical: the architecture diagrams from docs/diagrams/ ---
+DIAGRAMS = {
+    "physical": "1 - Backup Appliance - Physical Architecture.png",
+    "logical": "2 - Backup Appliance - Logical Architecture.png",
+    "combined": "3 - Backup Appliance - Physical and Logical Architecture.png",
+}
+
+@app.get("/architecture")
+def serve_architecture(token: str | None = None):
+    return _page("architecture.html", token)
+
+@app.get("/architecture/diagram/{name}.png")
+def architecture_diagram(name: str):
+    if name not in DIAGRAMS:          # fixed names only: never a path from the request
+        raise HTTPException(404, "No such diagram")
+    path = HERE / "docs" / "diagrams" / DIAGRAMS[name]
+    if not path.is_file():
+        raise HTTPException(404, "Diagram not rendered; see docs/diagrams/src/render.py")
+    return FileResponse(path, media_type="image/png", headers={"Cache-Control": "max-age=3600"})
+
 @app.get("/api/health")
 def health():
     mounted = _drive_mounted()
@@ -1385,7 +1405,9 @@ def start_selective_restore(name: str, req: SelectiveRestoreRequest):
             lst = tempfile.NamedTemporaryFile("w", prefix="restore-", suffix=".txt", delete=False)
             lst.write("\n".join(inners) + "\n")
             lst.close()
-            filt = ["-r", f"--files-from={lst.name}"]
+            # Compare contents, not size + mtime: a file changed in the same second as the
+            # backup, at the same size, would otherwise be skipped and silently not restored.
+            filt = ["-r", "--checksum", f"--files-from={lst.name}"]
         # Files that get replaced are kept on the backup drive, not lost.
         keep = BACKUP_DST / "restore-overwritten" / stamp / (t["name"] or "projects")
         steps.append((f"Restoring {len(inners)} item(s) to {t['path']} (replaced files kept in {keep})",
