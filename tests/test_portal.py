@@ -149,3 +149,18 @@ def test_selective_restore_is_literal_and_keeps_replaced(portal, site):
     assert wait_job(c)["exit_code"] == 0
     assert odd.read_text() == "v1" and sibling.read_text() == "untouched"
     assert list((site["dst"] / "restore-overwritten").rglob("we[[]i]rd*.txt"))
+
+
+def test_architecture_page_and_diagrams(portal):
+    app, c = portal
+    r = c.get("/architecture")
+    assert r.status_code == 200 and "Physical and Logical" in r.text
+    for name, fname in app.DIAGRAMS.items():
+        r = c.get(f"/architecture/diagram/{name}.png")
+        if (app.HERE / "docs" / "diagrams" / fname).is_file():
+            assert r.status_code == 200 and r.headers["content-type"] == "image/png"
+        else:
+            assert r.status_code == 404
+    # Only the fixed names are served: no paths from the request.
+    assert c.get("/architecture/diagram/..%2F..%2Fconfig.json.png").status_code == 404
+    assert c.get("/architecture/diagram/other.png").status_code == 404
