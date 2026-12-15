@@ -834,7 +834,7 @@ app.router.lifespan_context = _lifespan    # start the Insights samplers with th
 def serve_insights(token: str | None = None):
     return _page("insights.html", token)
 
-# --- Physical and Logical: the architecture diagrams from docs/diagrams/ ---
+# --- Physical and Logical: architecture diagrams from a local docs/diagrams/ folder (not in the repo) ---
 DIAGRAMS = {
     "physical": "1 - Backup Appliance - Physical Architecture.png",
     "logical": "2 - Backup Appliance - Logical Architecture.png",
@@ -851,7 +851,7 @@ def architecture_diagram(name: str):
         raise HTTPException(404, "No such diagram")
     path = HERE / "docs" / "diagrams" / DIAGRAMS[name]
     if not path.is_file():
-        raise HTTPException(404, "Diagram not rendered; see docs/diagrams/src/render.py")
+        raise HTTPException(404, "Diagram not on this machine")
     return FileResponse(path, media_type="image/png", headers={"Cache-Control": "max-age=3600"})
 
 @app.get("/api/health")

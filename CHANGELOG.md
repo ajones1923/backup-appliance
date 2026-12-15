@@ -4,7 +4,7 @@
 
 - Portal: a **Physical and Logical** page (`/architecture`) with the three architecture diagrams, a card per tier (hardware, link, live capacity, measured speed), log-scale performance charts, and the logical layers as searchable text. Linked from the Backup Manager and Insights headers.
 - Fix: selective restore compares file contents (`rsync --checksum`), so a file changed in the same second as the backup, at the same size, is no longer skipped.
-- Docs: physical, logical and combined architecture diagrams in `docs/diagrams/`, rendered from HTML/SVG sources in `docs/diagrams/src/` (`python3 render.py physical logical combined`).
+- The page shows architecture diagrams from a local `docs/diagrams/` folder when one is present; the diagrams themselves are not part of the repository.
 
 ## 1.1.1 (2026-12-14)
 

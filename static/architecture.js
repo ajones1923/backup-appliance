@@ -29,6 +29,14 @@ function showView(v) {
   if (location.hash !== `#${v}`) history.replaceState(null, '', `#${v}`);
 }
 document.querySelectorAll('#view-ctrl button').forEach((b) => b.addEventListener('click', () => showView(b.dataset.v)));
+$('diagram').addEventListener('error', () => {
+  $('diagram-link').hidden = true; $('diagram-missing').hidden = false;
+  document.querySelector('.diagram-actions').hidden = true;
+});
+$('diagram').addEventListener('load', () => {
+  $('diagram-link').hidden = false; $('diagram-missing').hidden = true;
+  document.querySelector('.diagram-actions').hidden = false;
+});
 showView(location.hash.slice(1));
 
 // ---------- tiers ----------

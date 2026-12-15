@@ -1,5 +1,5 @@
 // Lucide icons v0.460.0 (ISC License, https://lucide.dev), inner SVG only.
-// Generated from docs/diagrams/src/icons/ so the page makes no outside requests.
+// Inlined so the page makes no outside requests.
 window.ARCH_ICONS = {
 "app-window": "<rect x=\"2\" y=\"4\" width=\"20\" height=\"16\" rx=\"2\" /> <path d=\"M10 4v4\" /> <path d=\"M2 8h20\" /> <path d=\"M6 4v4\" />",
 "chart-line": "<path d=\"M3 3v16a2 2 0 0 0 2 2h16\" /> <path d=\"m19 9-5 5-4-4-3 3\" />",

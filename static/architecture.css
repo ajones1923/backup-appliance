@@ -1,5 +1,6 @@
 /* Physical and Logical page. Loads after insights.css and reuses its header, cards and controls.
-   Tier colors match the architecture diagrams (docs/diagrams/src/common.py). */
+   Tier colors match the architecture diagrams. */
+[hidden] { display: none !important; }
 :root {
   --a-platinum: #3F6FB0; --a-platinum-bg: #EAF1FB;
   --a-gold: #B8860B;     --a-gold-bg: #FBF4DF;

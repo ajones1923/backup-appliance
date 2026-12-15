@@ -24,15 +24,7 @@
 - **Built not to make things worse.** An interrupted or failed run can't become a "backup" (runs write to a hidden folder and are renamed only when complete). Restores take a safety snapshot first, never cross into other filesystems, and never delete what the backup couldn't read.
 - **Recovery is written for the worst day.** A step-by-step guide in plain language, and a `recover.sh` saved on the backup drive itself, so a new machine needs nothing from the internet to get started.
 
-<p align="center">
-  <img src="docs/images/portal-snapshots.png" alt="Snapshot list with a per-night change heatmap" width="49%">
-  <img src="docs/images/portal-browse.png" alt="Browsing a snapshot; a link into another drive opens that drive's copy in the same backup" width="49%">
-</p>
 
-<p align="center">
-  <img src="docs/diagrams/3%20-%20Backup%20Appliance%20-%20Physical%20and%20Logical%20Architecture.png" alt="Physical and logical architecture: live data on Platinum and Gold, nightly snapshots to Silver, an encrypted offsite copy to Copper, and measured performance per tier" width="100%">
-</p>
-<p align="center"><sub>More diagrams: <a href="docs/diagrams/1%20-%20Backup%20Appliance%20-%20Physical%20Architecture.png">physical</a> · <a href="docs/diagrams/2%20-%20Backup%20Appliance%20-%20Logical%20Architecture.png">logical</a> · sources in <a href="docs/diagrams/src">docs/diagrams/src</a></sub></p>
 
 ## What You Get
 

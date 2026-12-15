@@ -27,3 +27,7 @@ bench/results/
 bench/report/
 bench/page/data/
 crontab.before-uninstall.txt
+
+# Architecture diagrams and screenshots are kept local, not published
+docs/diagrams/
+docs/images/
