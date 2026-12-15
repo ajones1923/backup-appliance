@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.3.0 (2026-12-15)
 
 - Machine-specific details are no longer in the repository. Defaults are generic (`/mnt/backup`, `/mnt/ssd`, "External SSD"); the docs use generic drive names. Existing installs that relied on the old defaults should set `backup_dst` and `sources` in `config.json` before upgrading.
 - The Physical and Logical page reads this machine's hardware, links and measured speeds from an optional local `site/architecture.json`, and the schedule and retention from `config.json`, through a new `/api/architecture` endpoint.
