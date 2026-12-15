@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.2.0 (2026-12-14)
 
 - Portal: a **Physical and Logical** page (`/architecture`) with the three architecture diagrams, a card per tier (hardware, link, live capacity, measured speed), log-scale performance charts, and the logical layers as searchable text. Linked from the Backup Manager and Insights headers.
 - Fix: selective restore compares file contents (`rsync --checksum`), so a file changed in the same second as the backup, at the same size, is no longer skipped.
