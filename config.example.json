@@ -1,0 +1,26 @@
+{
+  "backup_dst": "/mnt/backup",
+  "backup_label": "Silver (backup HDD)",
+  "sources": [
+    {"name": "platinum", "label": "Platinum", "path": "~", "device": "Internal NVMe"},
+    {"name": "gold", "label": "Gold", "path": "/mnt/ssd",
+     "mount": "/mnt/ssd", "device": "External SSD"}
+  ],
+  "excludes": [
+    "/.cache/",
+    "/.local/share/Trash/",
+    "/.claude/shell-snapshots/",
+    "/.claude/todos/",
+    "/lost+found"
+  ],
+  "canary_paths": ["platinum/projects"],
+  "retention": {"mode": "simple", "keep_days": 30, "min_free_pct": 10},
+  "pinned_snapshots": [],
+  "bwlimit": null,
+  "auto_verify": true,
+  "notifications": {
+    "email": {"enabled": false, "smtp_host": "", "smtp_port": 587, "use_tls": true,
+              "smtp_user": "", "smtp_pass": "", "from_addr": "", "to_addr": ""},
+    "webhook": {"enabled": false, "url": ""}
+  }
+}

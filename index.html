@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>DGX Spark Backup Manager</title>
+<link rel="stylesheet" href="/static/portal.css">
+</head>
+<body>
+<header>
+  <h1>DGX Spark Backup Manager</h1>
+  <div style="display:flex;align-items:center;gap:12px">
+    <a href="/insights" class="btn-outline" style="font-size:12px;padding:5px 12px;border:1px solid rgba(255,255,255,0.3);border-radius:6px;color:white;text-decoration:none">Storage Insights &rarr;</a>
+    <a href="/architecture" class="btn-outline" style="font-size:12px;padding:5px 12px;border:1px solid rgba(255,255,255,0.3);border-radius:6px;color:white;text-decoration:none">Physical and Logical &rarr;</a>
+    <button id="btn-dark" class="btn-outline" style="font-size:14px;padding:5px 10px;border-color:rgba(255,255,255,0.3);color:white;min-width:34px" onclick="toggleDark()">&#9789;</button>
+    <button id="btn-eject" class="btn-outline" style="font-size:12px;padding:5px 12px;border-color:rgba(255,255,255,0.3);color:white" onclick="promptEject()">Safely Eject Drive</button>
+    <div id="health-status"><span class="status-dot"></span> Checking...</div>
+  </div>
+</header>
+
+<main>
+  <!-- Disk Usage -->
+  <div class="card" id="disk-card">
+    <h2>Drive Health</h2>
+    <div class="progress-bar"><div class="progress-fill green" id="disk-bar" style="width:0%"></div></div>
+    <div class="disk-stats">
+      <div>Total: <span id="disk-total">--</span></div>
+      <div>Used: <span id="disk-used">--</span></div>
+      <div>Free: <span id="disk-free">--</span></div>
+    </div>
+    <div id="smart-section"></div>
+  </div>
+
+  <!-- Storage Trend -->
+  <div class="card" id="trend-card" style="display:none">
+    <h2>Storage Trend</h2>
+    <div class="trend-chart-container">
+      <canvas id="trend-chart" height="160"></canvas>
+    </div>
+    <div class="trend-info" id="trend-info"></div>
+  </div>
+
+  <!-- Actions -->
+  <div class="card">
+    <div class="actions">
+      <button class="btn-primary" id="btn-backup" onclick="startBackup()">Run Backup Now</button>
+      <button class="btn-outline" id="btn-estimate" onclick="estimateBackup()">Estimate</button>
+      <button class="btn-danger" id="btn-stop" onclick="promptStop()" style="display:none">Stop Backup</button>
+      <button class="btn-outline" onclick="refreshAll()">Refresh</button>
+      <button class="btn-outline" onclick="openCompare()">Compare Snapshots</button>
+      <button class="btn-outline" onclick="openSettings()">Settings</button>
+      <div class="schedule-trigger" id="schedule-trigger" onclick="openScheduler()">
+        <span class="status-dot" id="schedule-dot"></span>
+        <div>
+          <div id="schedule-label">Schedule: checking...</div>
+          <div class="schedule-next" id="schedule-next"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Job Monitor -->
+  <div class="card job-monitor" id="job-monitor">
+    <h2>Active Job</h2>
+    <div class="job-top">
+      <div class="job-top-left">
+        <span class="job-phase phase-initializing" id="job-phase">Initializing</span>
+        <span id="job-type-label" style="font-size:14px;font-weight:600;"></span>
+      </div>
+      <div style="text-align:right">
+        <div class="elapsed" id="job-elapsed">0s</div>
+        <div class="elapsed-label">elapsed</div>
+        <div id="job-eta-header" style="color:var(--primary);font-size:13px;font-weight:600;margin-top:4px"></div>
+      </div>
+    </div>
+
+    <!-- Progress bar -->
+    <div class="job-progress" id="job-progress">
+      <div class="job-progress-label">
+        <span id="job-transferred">--</span>
+        <span class="pct" id="job-pct">0%</span>
+      </div>
+      <div class="progress-bar"><div class="progress-fill blue" id="job-pct-bar" style="width:0%"></div></div>
+    </div>
+
+    <!-- Stats grid -->
+    <div class="stats-grid">
+      <div class="stat-box">
+        <div class="stat-label">Current Speed</div>
+        <div class="stat-value" id="stat-speed">--</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-label">Avg Speed</div>
+        <div class="stat-value" id="stat-avg-speed">--</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-label" id="stat-bytes-label">Data Written</div>
+        <div class="stat-value" id="stat-bytes">--</div>
+        <div class="stat-sub" id="stat-bytes-sub"></div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-label">ETA</div>
+        <div class="stat-value" id="stat-eta">--</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-label">Files Done</div>
+        <div class="stat-value" id="stat-files-done">--</div>
+        <div class="stat-sub" id="stat-files-sub"></div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-label">Duration</div>
+        <div class="stat-value" id="stat-duration">--</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-label">Disk Used</div>
+        <div class="stat-value" id="stat-disk-used">--</div>
+        <div class="stat-sub" id="stat-disk-pct"></div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-label">Disk Free</div>
+        <div class="stat-value" id="stat-disk-free">--</div>
+      </div>
+    </div>
+
+    <!-- Chart -->
+    <div class="chart-container">
+      <canvas id="chart" height="180"></canvas>
+      <div class="chart-legend">
+        <div class="chart-legend-item"><div class="legend-dot legend-speed"></div> Transfer Speed</div>
+        <div class="chart-legend-item"><div class="legend-dot legend-pct"></div> Progress %</div>
+      </div>
+    </div>
+
+    <!-- Raw output toggle -->
+    <div class="job-output-section">
+      <button class="btn-outline btn-sm" onclick="toggleJobOutput()">Toggle Raw Output</button>
+      <div class="job-output" id="job-output"></div>
+    </div>
+  </div>
+
+  <!-- Idle Dashboard -->
+  <div class="card" id="idle-dashboard" style="display:none">
+    <h2>Backup Overview</h2>
+    <div class="stats-grid">
+      <div class="stat-box">
+        <div class="stat-label">Total Snapshots</div>
+        <div class="stat-value" id="idle-snapshots">--</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-label">Latest Backup</div>
+        <div class="stat-value" id="idle-latest">--</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-label">Source Size</div>
+        <div class="stat-value" id="idle-source">--</div>
+        <div class="stat-sub" id="idle-source-sub">Platinum + Gold</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-label">Backup Footprint</div>
+        <div class="stat-value" id="idle-footprint">--</div>
+        <div class="stat-sub" id="idle-footprint-sub"></div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-label">Disk Used</div>
+        <div class="stat-value" id="idle-disk-used">--</div>
+        <div class="stat-sub" id="idle-disk-pct"></div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-label">Disk Free</div>
+        <div class="stat-value" id="idle-disk-free">--</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-label">Next Backup</div>
+        <div class="stat-value" id="idle-next">--</div>
+        <div class="stat-sub" id="idle-next-sub"></div>
+      </div>
+      <div class="stat-box" id="idle-protection-box">
+        <div class="stat-label">Protection</div>
+        <div class="stat-value" id="idle-protection">--</div>
+        <div class="stat-sub" id="idle-protection-sub"></div>
+      </div>
+      <div class="stat-box" id="idle-silver-box">
+        <div class="stat-label">Silver Capacity</div>
+        <div class="stat-value" id="idle-silver">--</div>
+        <div class="stat-sub" id="idle-silver-sub"></div>
+      </div>
+    </div>
+    <div id="idle-silver-detail" class="silver-detail" style="display:none">
+      <div class="silver-bar" id="idle-silver-bar" role="img"></div>
+      <div class="silver-legend" id="idle-silver-legend"></div>
+      <ul class="silver-issues" id="idle-silver-issues"></ul>
+    </div>
+    <div id="idle-dedup" style="display:none;font-size:12px;color:var(--text-muted);padding:4px 0;margin-bottom:8px">
+      <span style="font-weight:600;color:var(--text)" id="idle-dedup-ratio"></span>
+      <span id="idle-dedup-detail"></span>
+    </div>
+    <div class="chart-container">
+      <canvas id="idle-chart" height="180"></canvas>
+      <div class="chart-legend">
+        <div class="chart-legend-item"><div class="legend-dot" style="background:var(--success)"></div> Added</div>
+        <div class="chart-legend-item"><div class="legend-dot" style="background:var(--primary)"></div> Modified</div>
+        <div class="chart-legend-item"><div class="legend-dot" style="background:var(--danger)"></div> Deleted</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Snapshots -->
+  <div class="card">
+    <h2>Snapshots</h2>
+    <div style="display:flex;gap:8px;margin-bottom:12px">
+      <input type="text" id="file-search" placeholder="Search files across snapshots..." style="flex:1;padding:6px 10px;border:1px solid var(--border);border-radius:4px;font:inherit;font-size:13px;background:var(--bg-card);color:var(--text)" onkeydown="if(event.key==='Enter')searchFiles()">
+      <button class="btn-outline btn-sm" onclick="searchFiles()">Search</button>
+    </div>
+    <div id="search-results" style="display:none"></div>
+    <div id="snapshots-container">
+      <div class="empty">Loading...</div>
+    </div>
+  </div>
+
+  <!-- Backup Log -->
+  <div class="card">
+    <div class="log-toggle" onclick="toggleLog()">
+      <h2 style="margin-bottom:0">Backup Log</h2>
+      <span class="arrow" id="log-arrow">&#9654;</span>
+    </div>
+    <div id="log-panel" style="display:none;margin-top:12px">
+      <div class="log-panel" id="log-content">No logs yet.</div>
+    </div>
+  </div>
+</main>
+
+<!-- Confirmation Modal -->
+<div class="modal-overlay" id="modal-overlay">
+  <div class="modal">
+    <h3 id="modal-title"></h3>
+    <p id="modal-message"></p>
+    <div id="modal-body"></div>
+    <div class="modal-actions">
+      <button class="btn-outline" onclick="closeModal()">Cancel</button>
+      <button id="modal-confirm-btn" class="btn-danger" onclick="confirmAction()">Confirm</button>
+    </div>
+  </div>
+</div>
+
+<!-- Toast -->
+<div class="toast" id="toast"></div>
+
+<script src="/static/portal.js"></script>
+</body>
+</html>

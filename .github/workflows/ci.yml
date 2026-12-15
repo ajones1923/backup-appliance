@@ -1,0 +1,31 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        python: ["3.10", "3.12"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+      - name: System tools
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq rsync shellcheck
+      - name: Python dependencies
+        run: pip install -r requirements-dev.txt
+      - name: Lint (ruff)
+        run: ruff check .
+      - name: Lint (shellcheck)
+        run: shellcheck -S warning backup.sh copper.sh recover.sh dr-drill.sh install.sh uninstall.sh contrib/*.sh
+      - name: Tests
+        run: pytest

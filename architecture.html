@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Physical and Logical · DGX Spark</title>
+<link rel="stylesheet" href="/static/insights.css">
+<link rel="stylesheet" href="/static/architecture.css">
+</head>
+<body>
+<script>
+  // Same dark-mode setting as the Backup Manager ('dark' in localStorage); the OS setting until it is chosen.
+  (function () { const v = localStorage.getItem('dark');
+    if (v === '1' || (v === null && matchMedia('(prefers-color-scheme: dark)').matches)) document.body.classList.add('dark'); })();
+  function toggleDark() { const on = document.body.classList.toggle('dark'); localStorage.setItem('dark', on ? '1' : '0');
+    document.getElementById('btn-dark').innerHTML = on ? '&#9788;' : '&#9789;'; }
+</script>
+<header>
+  <h1>DGX Spark · Physical and Logical</h1>
+  <nav><a href="/">Backup Manager</a><a href="/insights">Insights</a><a href="/architecture" class="on">Physical and Logical</a></nav>
+  <button id="btn-dark" onclick="toggleDark()" aria-label="Toggle dark mode" style="margin-left:auto;background:transparent;border:1px solid rgba(255,255,255,.3);color:#fff;border-radius:6px;padding:3px 9px;cursor:pointer;font-size:14px"></button>
+</header>
+<script>document.getElementById('btn-dark').innerHTML = document.body.classList.contains('dark') ? '&#9788;' : '&#9789;';</script>
+
+<main>
+  <section class="card">
+    <h2>Architecture
+      <span class="ctrl" id="view-ctrl" role="tablist">
+        <button data-v="physical" class="on" role="tab">Physical</button>
+        <button data-v="logical" role="tab">Logical</button>
+        <button data-v="combined" role="tab">Physical and Logical</button>
+      </span>
+    </h2>
+    <p class="sub" id="view-sub"></p>
+    <a class="diagram" id="diagram-link" target="_blank" rel="noopener" title="Open full size in a new tab">
+      <img id="diagram" alt="" width="2400" height="1350">
+    </a>
+    <p class="empty" id="diagram-missing" hidden>No diagrams on this machine. Put the rendered PNGs in <code>docs/diagrams/</code> to show them here.</p>
+    <div class="diagram-actions">
+      <a class="btn" id="btn-full" target="_blank" rel="noopener">Open Full Size</a>
+      <a class="btn" id="btn-dl" download>Download PNG</a>
+      <span class="note">2400 × 1350. Click the diagram to zoom.</span>
+    </div>
+  </section>
+
+  <section>
+    <h2 class="section-h">The Four Tiers</h2>
+    <p class="section-sub">Each tier's role, hardware and link, with live capacity from this machine and, when measured, the speed of each drive.</p>
+    <div class="arch-tiers" id="arch-tiers"></div>
+  </section>
+
+  <section class="card" id="perf-card" hidden>
+    <h2>Performance, Measured</h2>
+    <p class="sub" id="perf-sub"></p>
+    <div class="perf" id="perf"></div>
+    <div id="inuse-wrap" hidden>
+      <h3 class="minor-h">Measured in Use</h3>
+      <div class="inuse" id="inuse"></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Logical Layers</h2>
+    <p class="sub">Seven layers, four tiers, one rule: never make things worse. Read from the bottom up: each layer depends on the one below it.</p>
+    <div class="layers-grid">
+      <div class="layers" id="layers"></div>
+      <aside class="side-cols" id="side"></aside>
+    </div>
+  </section>
+</main>
+<footer id="foot"></footer>
+<div class="tip" id="tip"></div>
+<script src="/static/architecture-icons.js"></script>
+<script src="/static/architecture.js"></script>
+</body>
+</html>

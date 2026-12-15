@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Storage Insights · DGX Spark</title>
+<link rel="stylesheet" href="/static/insights.css">
+</head>
+<body>
+<script>
+  // Same dark-mode setting as the Backup Manager ('dark' in localStorage); the OS setting until it is chosen.
+  (function () { const v = localStorage.getItem('dark');
+    if (v === '1' || (v === null && matchMedia('(prefers-color-scheme: dark)').matches)) document.body.classList.add('dark'); })();
+  function toggleDark() { const on = document.body.classList.toggle('dark'); localStorage.setItem('dark', on ? '1' : '0');
+    document.getElementById('btn-dark').innerHTML = on ? '&#9788;' : '&#9789;'; }
+</script>
+<header>
+  <h1>DGX Spark · Storage Insights</h1>
+  <nav><a href="/">Backup Manager</a><a href="/insights" class="on">Insights</a><a href="/architecture">Physical and Logical</a></nav>
+  <div class="live-ind" id="live-ind"><i></i><span id="live-txt">Connecting…</span></div>
+  <button id="btn-dark" onclick="toggleDark()" aria-label="Toggle dark mode" style="background:transparent;border:1px solid rgba(255,255,255,.3);color:#fff;border-radius:6px;padding:3px 9px;cursor:pointer;font-size:14px"></button>
+</header>
+<script>document.getElementById('btn-dark').innerHTML = document.body.classList.contains('dark') ? '&#9788;' : '&#9789;';</script>
+
+<main>
+  <section class="strip" id="strip" aria-live="polite"></section>
+
+  <section class="tiers" id="tiers"></section>
+
+  <section class="card">
+    <h2>Live I/O
+      <span class="ctrl" id="win-ctrl"><button data-w="120">2 min</button><button data-w="600" class="on">10 min</button><button data-w="1800">30 min</button></span>
+    </h2>
+    <p class="sub">Read above the line, write below, sampled every 2 seconds. Each tier has its own scale, shown on the right; hover to compare all three at one moment.</p>
+    <div class="chartwrap" id="live"></div>
+  </section>
+
+  <div class="row2">
+    <section class="card">
+      <h2>Capacity over time
+        <span class="ctrl" id="cap-ctrl"><button data-d="7">7 d</button><button data-d="30" class="on">30 d</button><button data-d="180">180 d</button></span>
+      </h2>
+      <p class="sub">Percent of each drive in use, sampled hourly. Dashed lines project the last 7 days forward.</p>
+      <div class="chartwrap" id="cap"></div>
+      <div id="cap-notes" class="note"></div>
+    </section>
+    <section class="card">
+      <h2>Backups</h2>
+      <p class="sub">Last 12 weeks of nightly snapshots to Silver, and how long each recent run took.</p>
+      <div class="cal" id="cal"></div>
+      <div class="chartwrap" id="runs" style="margin-top:14px"></div>
+    </section>
+  </div>
+
+  <section class="card">
+    <h2>What's using the space <span class="note" id="scan-info"></span>
+      <span style="margin-left:auto"><button class="btn" id="scan-btn">Rescan</button></span>
+    </h2>
+    <p class="sub">Folder sizes from a background scan at idle I/O priority, three levels deep. Click a block to open it. Growth is since the previous scan.</p>
+    <div class="tabs" id="space-tabs"></div>
+    <div class="crumbs" id="crumbs"></div>
+    <div class="space-grid">
+      <div class="chartwrap" id="tm"></div>
+      <div class="growers" id="growers"></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Snapshot history and retention</h2>
+    <p class="sub" id="ret-sub">Each bar runs from when a snapshot was taken to when the age policy removes it.</p>
+    <div class="chartwrap" id="ret"></div>
+  </section>
+</main>
+<footer>
+  Sizes are decimal (1 TB = 10<sup>12</sup> bytes), as drive makers quote them. Measured maximums, when shown, come from a local fio benchmark (sequential 1 MiB, 16 requests in flight).
+  Live data stays in memory for 30 minutes; capacity history is kept for 180 days.
+</footer>
+<div class="tip" id="tip"></div>
+
+<script src="/static/insights.js"></script>
+</body>
+</html>

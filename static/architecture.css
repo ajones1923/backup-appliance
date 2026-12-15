@@ -1,0 +1,90 @@
+/* Physical and Logical page. Loads after insights.css and reuses its header, cards and controls.
+   Tier colors match the architecture diagrams. */
+[hidden] { display: none !important; }
+:root {
+  --a-platinum: #3F6FB0; --a-platinum-bg: #EAF1FB;
+  --a-gold: #B8860B;     --a-gold-bg: #FBF4DF;
+  --a-silver: #7B8494;   --a-silver-bg: #F1F2F4;
+  --a-copper: #B3592A;   --a-copper-bg: #FBEDE4;
+  --a-app: #2F3B52;      --a-app-bg: #FFFFFF;
+  --a-other: #9AA0AC;    --a-other-bg: #ECEEF1;
+  --accent: #2F6FA3;
+}
+body.dark {
+  --a-platinum: #6E9BE0; --a-platinum-bg: #1B2638;
+  --a-gold: #D9A93A;     --a-gold-bg: #2E2715;
+  --a-silver: #A3ABB9;   --a-silver-bg: #24262B;
+  --a-copper: #E08355;   --a-copper-bg: #33221A;
+  --a-app: #C9D3E6;      --a-app-bg: #1F1F22;
+  --a-other: #8C929E;    --a-other-bg: #242426;
+  --accent: #5C9BD1;
+}
+
+.section-h { font-size: 15px; font-weight: 600; margin: 4px 2px 0; }
+.section-sub { color: var(--muted); font-size: 12.5px; margin: 2px 2px 12px; }
+.minor-h { font-size: 13px; font-weight: 600; margin: 22px 0 10px; }
+code { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--grid); padding: 1px 5px; border-radius: 4px; }
+
+/* diagram viewer: the diagrams are light artwork, so they keep a white mat in dark mode */
+.diagram { display: block; background: #fff; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; cursor: zoom-in; }
+.diagram img { display: block; width: 100%; height: auto; }
+.diagram-actions { display: flex; gap: 8px; align-items: center; margin-top: 10px; flex-wrap: wrap; }
+.diagram-actions .btn { text-decoration: none; }
+
+/* tier cards */
+.arch-tiers { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
+@media (max-width: 1180px) { .arch-tiers { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 640px) { .arch-tiers { grid-template-columns: 1fr; } }
+.atier { position: relative; overflow: hidden; display: flex; flex-direction: column; gap: 10px; }
+.atier::before { content: ""; position: absolute; inset: 0 0 auto 0; height: 4px; background: var(--tc); }
+.atier .hd { display: flex; align-items: center; gap: 10px; }
+.atier .badge { flex: none; width: 34px; height: 34px; border-radius: 9px; background: var(--tbg); color: var(--tc); display: grid; place-items: center; box-shadow: inset 0 0 0 1.5px var(--tc); }
+.atier .badge svg { width: 18px; height: 18px; }
+.atier h3 { font-size: 17px; font-weight: 700; line-height: 1.15; }
+.atier .role { font-size: 12px; color: var(--tc); font-weight: 600; }
+.atier .tag { margin-left: auto; align-self: flex-start; }
+.atier dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 10px; font-size: 12.5px; }
+.atier dt { color: var(--muted); }
+.atier dd { font-variant-numeric: tabular-nums; }
+.atier .cap .trk { height: 8px; background: var(--grid); border-radius: 4px; overflow: hidden; margin-top: 4px; }
+.atier .cap .trk div { height: 100%; background: var(--tc); border-radius: 4px; transition: width .8s; min-width: 2px; }
+.atier .cap span { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.metrics { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: auto; }
+.metrics div { background: var(--tbg); border-radius: 8px; padding: 7px 9px; }
+.metrics b { display: block; font-size: 15px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.metrics span { font-size: 11px; color: var(--muted); }
+.atier .plan { font-size: 12px; color: var(--muted); background: var(--tbg); border-radius: 8px; padding: 8px 10px; margin-top: auto; }
+
+/* performance panels */
+.perf { display: grid; grid-template-columns: repeat(4, 1fr); gap: 18px; }
+@media (max-width: 1180px) { .perf { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 640px) { .perf { grid-template-columns: 1fr; } }
+.perf h4 { font-size: 13px; font-weight: 600; }
+.perf .hint { font-size: 11.5px; color: var(--muted); margin-bottom: 6px; }
+.perf .ratio { font-size: 12px; margin-top: 4px; color: var(--muted); }
+.perf .ratio b { color: var(--text); }
+.inuse { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+@media (max-width: 960px) { .inuse { grid-template-columns: 1fr; } }
+.inuse div { background: var(--grid); border-radius: 8px; padding: 10px 12px; border-left: 4px solid var(--tc); }
+.inuse b { display: block; font-size: 18px; font-variant-numeric: tabular-nums; }
+.inuse span { font-size: 12px; color: var(--muted); }
+
+/* logical layers */
+.layers-grid { display: grid; grid-template-columns: 1fr 260px; gap: 16px; }
+@media (max-width: 1100px) { .layers-grid { grid-template-columns: 1fr; } }
+.layers { display: flex; flex-direction: column; gap: 8px; }
+.lrow { display: grid; grid-template-columns: 112px 1fr; gap: 10px; align-items: stretch; }
+.lrow > h4 { font-size: 12.5px; font-weight: 700; background: var(--grid); border-radius: 8px; display: flex; align-items: center; padding: 6px 10px; line-height: 1.2; }
+.lrow.hero > h4 { background: var(--accent); color: #fff; }
+.lrow .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px; }
+.lrow.hero .cards { padding: 6px; border-radius: 10px; box-shadow: inset 0 0 0 1.5px var(--accent);
+  background: linear-gradient(90deg, var(--a-platinum-bg), var(--a-gold-bg) 40%, var(--a-silver-bg) 70%, var(--a-copper-bg)); }
+.ic { display: flex; gap: 8px; align-items: flex-start; background: var(--tbg); border: 1px solid var(--line); border-left: 3px solid var(--tc); border-radius: 8px; padding: 7px 9px; min-width: 0; }
+.ic svg { flex: none; width: 16px; height: 16px; color: var(--tc); margin-top: 2px; }
+.ic b { display: block; font-size: 12.5px; line-height: 1.25; }
+.ic span { display: block; font-size: 11.5px; color: var(--muted); line-height: 1.3; }
+.side-cols { display: flex; flex-direction: column; gap: 12px; }
+.side-col { background: var(--grid); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+.side-col h4 { font-size: 12.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.key { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--muted); margin-top: 14px; }
+.key i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; background: var(--tc); }

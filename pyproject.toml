@@ -1,0 +1,24 @@
+[project]
+name = "backup-appliance"
+version = "1.2.0"
+description = "Tiered rsync snapshot backups with a web portal, encrypted offsite copies and guided recovery, built for the NVIDIA DGX Spark"
+requires-python = ">=3.10"
+license = "Apache-2.0"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+filterwarnings = [
+    "ignore:The anyio.abc.BlockingPortal alias is deprecated:DeprecationWarning",
+    # inside fastapi's optional tracing hooks, not this project's code
+    "ignore:The opentelemetry._logs module is deprecated:DeprecationWarning",
+]
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+extend-exclude = ["venv", "bench", "site"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B", "UP"]
+ignore = ["E501", "B008", "B904", "B905", "UP015", "E731", "E741"]

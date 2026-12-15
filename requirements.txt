@@ -1,0 +1,5 @@
+# Runtime dependencies of the portal (app.py). Tested versions; ./install.sh installs these.
+fastapi==0.162.5
+starlette==1.7.0
+pydantic==2.12.5
+uvicorn[standard]==0.41.0
