@@ -74,7 +74,7 @@ function showTip(html, ev) {
 const hideTip = () => { tip.style.display = 'none'; };
 
 // ------------------------------------------------------------------ state
-const S = { live: [], labels: {}, temps: {}, win: 600, capDays: 30, ov: null, job: null,
+const S = { live: [], hist: null, labels: {}, temps: {}, win: 600, capDays: 30, ov: null, job: null,
   spaceTier: null, spacePath: [], lastLive: 0 };
 
 // ------------------------------------------------------------------ status strip
@@ -191,29 +191,41 @@ function sparkline(name) {
 // ------------------------------------------------------------------ live I/O (mirrored areas)
 function renderLive() {
   const el = $('live'), W = el.clientWidth || 900, PH = 92, gap = 14, L = 76, R = 112;
-  const tiers = TIER_ORDER.filter((n) => S.live.some((p) => p[n]));
-  if (!tiers.length) { el.innerHTML = '<div class="empty">Collecting samples…</div>'; return; }
-  const now = S.live.length ? S.live[S.live.length - 1].t : Date.now() / 1000, t0 = now - S.win;
-  const pts = S.live.filter((p) => p.t >= t0);
+  const long = S.win > 1800, h = S.hist, step = long && h ? h.step : 2;
+  $('live-sub').textContent = long
+    ? `Read above the line, write below, as ${step >= 3600 ? step / 3600 + '-hour' : step / 60 + '-minute'} averages; the thin line is the busiest 2 seconds in each. Kept for 30 days.` +
+      (h && h.first && h.first > Date.now() / 1000 - S.win + step ? ` History starts ${fmtDate(h.first * 1000)}, ${fmtTime(h.first * 1000)}.` : '')
+    : 'Read above the line, write below, sampled every 2 seconds. Each tier has its own scale, shown on the right; hover to compare all three at one moment.';
+  const src = long ? (h && h.win === S.win ? h.points : []) : S.live;
+  const tiers = TIER_ORDER.filter((n) => src.some((p) => p[n]));
+  if (!tiers.length) {
+    el.innerHTML = `<div class="empty">${long ? (h && h.win === S.win ? 'No history yet. The day, week and month views fill in as the portal runs.' : 'Loading history…') : 'Collecting samples…'}</div>`;
+    return;
+  }
+  // history buckets are stamped with their start; plot them at their middle
+  const pts = long ? src.map((p) => ({ ...p, t: p.t + step / 2 })) : src;
+  const now = long ? Date.now() / 1000 : (S.live.length ? S.live[S.live.length - 1].t : Date.now() / 1000), t0 = now - S.win;
   const H = tiers.length * (PH + gap) + 22, iw = W - L - R;
   const x = (t) => L + (t - t0) / S.win * iw;
   let svg = `<svg width="${W}" height="${H}" role="img" aria-label="Live read and write throughput per tier">`;
   tiers.forEach((n, i) => {
     const top = i * (PH + gap), mid = top + PH / 2;
-    const max = niceMax(Math.max(0.5, ...pts.map((p) => p[n] ? Math.max(p[n].r, p[n].w) : 0)));
-    const y = (v) => v / max * (PH / 2 - 4);
-    let up = '', dn = '', seg = [];
+    const max = niceMax(Math.max(0.5, ...pts.map((p) => p[n] ? Math.max(p[n].pr ?? p[n].r, p[n].pw ?? p[n].w) : 0)));
+    const y = (v) => Math.min(v, max) / max * (PH / 2 - 4);
+    let up = '', dn = '', pkU = '', pkD = '', seg = [];
+    const line = (sign, k) => seg.map((p, j) => `${j ? 'L' : 'M'}${x(p.t).toFixed(1)},${(mid + sign * y(p[n][k])).toFixed(1)}`).join('');
     const flush = () => {
       if (seg.length > 1) {
         up += `M${x(seg[0].t)},${mid}` + seg.map((p) => `L${x(p.t).toFixed(1)},${(mid - y(p[n].r)).toFixed(1)}`).join('') + `L${x(seg[seg.length - 1].t)},${mid}Z`;
         dn += `M${x(seg[0].t)},${mid}` + seg.map((p) => `L${x(p.t).toFixed(1)},${(mid + y(p[n].w)).toFixed(1)}`).join('') + `L${x(seg[seg.length - 1].t)},${mid}Z`;
+        if (long) { pkU += line(-1, 'pr'); pkD += line(1, 'pw'); }
       }
       seg = [];
     };
     let prevT = null;
     for (const p of pts) {
       if (!p[n]) { flush(); prevT = null; continue; }
-      if (prevT != null && p.t - prevT > 7) flush();
+      if (prevT != null && p.t - prevT > (long ? step * 1.5 : 7)) flush();
       seg.push(p); prevT = p.t;
     }
     flush();
@@ -223,18 +235,23 @@ function renderLive() {
       <line x1="${L}" x2="${W - R}" y1="${top + PH}" y2="${top + PH}" stroke="var(--grid)"/>
       <path d="${up}" fill="${tc(n)}" opacity=".9"/>
       <path d="${dn}" fill="${tc(n)}" opacity=".38"/>
+      ${long ? `<path d="${pkU}" fill="none" stroke="${tc(n)}" stroke-width="1" opacity=".55"/><path d="${pkD}" fill="none" stroke="${tc(n)}" stroke-width="1" opacity=".35"/>` : ''}
       <line x1="${L}" x2="${W - R}" y1="${mid}" y2="${mid}" class="axis"/>
       <text x="0" y="${mid - 6}" class="lbl">${esc(S.labels[n] || n)}</text>
-      <text x="0" y="${mid + 10}">${lv ? lv.u.toFixed(0) + '% busy' : ''}</text>
+      <text x="0" y="${mid + 10}">${lv ? lv.u.toFixed(0) + (long ? '% busy avg' : '% busy') : ''}</text>
       <text x="${W - R + 8}" y="${top + 11}">↑ read ${fmtRate(max)}</text>
       <text x="${W - R + 8}" y="${mid + 4}" class="val">${lv ? fmtRate(lv.r) : ''}</text>
       <text x="${W - R + 8}" y="${mid + 18}" class="val" opacity=".75">${lv ? fmtRate(lv.w) : ''}</text>
       <text x="${W - R + 8}" y="${top + PH - 3}">↓ write ${fmtRate(max)}</text></g>`;
   });
-  const minGap = 80, steps = [15, 30, 60, 120, 300, 600, 900];
-  const ticks = steps.find((st) => st / S.win * iw >= minGap) || 900;
-  for (let t = Math.ceil(t0 / ticks) * ticks; t <= now; t += ticks) {
-    svg += `<text x="${x(t)}" y="${H - 4}" text-anchor="middle">${fmtTime(t * 1000)}</text>`;
+  const minGap = long ? 96 : 80, steps = [15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400, 172800, 345600, 604800];
+  const ticks = steps.find((st) => st / S.win * iw >= minGap) || 604800;
+  const off = new Date().getTimezoneOffset() * 60;   // align hour and day ticks to local time
+  const tickLbl = (t) => S.win > 86400
+    ? (ticks > 86400 ? fmtDate(t * 1000) : ticks === 86400 ? fmtDate(t * 1000, { weekday: 'short', month: 'short', day: 'numeric' }) : `${fmtDate(t * 1000, { weekday: 'short' })} ${fmtTime(t * 1000)}`)
+    : fmtTime(t * 1000);
+  for (let t = Math.ceil((t0 - off) / ticks) * ticks + off; t <= now; t += ticks) {
+    svg += `<text x="${x(t)}" y="${H - 4}" text-anchor="middle">${tickLbl(t)}</text>`;
   }
   svg += `<line id="live-x" x1="0" x2="0" y1="0" y2="${H - 18}" stroke="var(--text)" stroke-width="1" opacity="0"/>
     <rect x="${L}" y="0" width="${iw}" height="${H - 18}" fill="transparent" id="live-hit"/></svg>`;
@@ -246,6 +263,13 @@ function renderLive() {
     let best = null; for (const p of pts) if (!best || Math.abs(p.t - t) < Math.abs(best.t - t)) best = p;
     if (!best) return;
     xl.setAttribute('x1', x(best.t)); xl.setAttribute('x2', x(best.t)); xl.setAttribute('opacity', '.4');
+    if (long) {
+      const a = (best.t - step / 2) * 1000, b = a + step * 1000;
+      showTip(`<h4>${fmtDate(a, { weekday: 'short', month: 'short', day: 'numeric' })}, ${fmtTime(a)} to ${fmtTime(b)}</h4><table>
+        <tr><td></td><td>Read avg</td><td>Write avg</td><td>Peak read</td><td>Peak write</td><td>IOPS</td><td>Busy</td></tr>` +
+        tiers.map((n) => best[n] ? `<tr><td><span class="sw" style="background:${tc(n)}"></span>${esc(S.labels[n] || n)}</td><td>${fmtRate(best[n].r)}</td><td>${fmtRate(best[n].w)}</td><td>${fmtRate(best[n].pr)}</td><td>${fmtRate(best[n].pw)}</td><td>${fmtNum(best[n].ri + best[n].wi)}</td><td>${best[n].u.toFixed(0)}%</td></tr>` : '').join('') + '</table>', ev);
+      return;
+    }
     showTip(`<h4>${new Date(best.t * 1000).toLocaleTimeString('en-US')}</h4><table>
       <tr><td></td><td>Read</td><td>Write</td><td>IOPS</td><td>Busy</td></tr>` +
       tiers.map((n) => best[n] ? `<tr><td><span class="sw" style="background:${tc(n)}"></span>${esc(S.labels[n] || n)}</td><td>${fmtRate(best[n].r)}</td><td>${fmtRate(best[n].w)}</td><td>${fmtNum(best[n].ri + best[n].wi)}</td><td>${best[n].u.toFixed(0)}%</td></tr>` : '').join('') + '</table>', ev);
@@ -556,10 +580,22 @@ async function pollLive() {
     const cut = d.now - 1800; while (S.live.length && S.live[0].t < cut) S.live.shift();
     S.lastLive = Date.now(); liveFails = 0;
     $('live-ind').classList.remove('stale'); $('live-txt').textContent = 'Live';
-    renderLive(); renderTiers();
+    if (S.win <= 1800) renderLive();
+    renderTiers();
   } catch (e) {
     if (++liveFails > 2) { $('live-ind').classList.add('stale'); $('live-txt').textContent = 'Disconnected, retrying…'; }
   }
+}
+async function pollHist() {
+  if (S.win <= 1800) return;
+  const win = S.win;
+  try {
+    const d = await api(`/api/insights/io-history?window=${win}`);
+    if (win !== S.win) return;
+    S.labels = { ...S.labels, ...d.labels };
+    S.hist = { ...d, win };
+    renderLive();
+  } catch (e) { console.error(e); }
 }
 async function pollOverview() {
   try { S.ov = await api('/api/insights/overview'); for (const t of S.ov.tiers) S.labels[t.name] = t.label; renderStrip(); renderTiers(); renderCapacity(); renderBackups(); renderSpace(); renderRetention(); }
@@ -571,7 +607,8 @@ async function pollJob() {
 function every(fn, ms) { fn(); return setInterval(() => { if (!document.hidden) fn(); }, ms); }
 
 $('win-ctrl').querySelectorAll('button').forEach((b) => b.onclick = () => {
-  S.win = +b.dataset.w; $('win-ctrl').querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b)); renderLive();
+  S.win = +b.dataset.w; $('win-ctrl').querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
+  renderLive(); pollHist();
 });
 $('cap-ctrl').querySelectorAll('button').forEach((b) => b.onclick = () => {
   S.capDays = +b.dataset.d; $('cap-ctrl').querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b)); renderCapacity();
@@ -582,8 +619,9 @@ $('scan-btn').onclick = async () => {
   setTimeout(pollOverview, 800);
 };
 let rz; addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { renderLive(); renderTiers(); renderCapacity(); renderBackups(); renderSpace(); renderRetention(); }, 150); });
-document.addEventListener('visibilitychange', () => { if (!document.hidden) { pollLive(); pollOverview(); pollJob(); } });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { pollLive(); pollHist(); pollOverview(); pollJob(); } });
 
 every(pollOverview, 60000);
 every(pollLive, 2000);
+every(pollHist, 60000);
 every(pollJob, 5000);
