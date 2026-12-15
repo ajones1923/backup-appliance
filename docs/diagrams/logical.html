@@ -1,0 +1,656 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { width: 1200px; height: 675px; font-family: Geist, Inter, system-ui, sans-serif; color: #1A1D24;
+       background: radial-gradient(1200px 500px at 100% 100%, #F3EEF6 0%, rgba(255,255,255,0) 60%),
+                   radial-gradient(900px 400px at 0% 100%, #EEF3FA 0%, rgba(255,255,255,0) 60%), #FFFFFF;
+       position: relative; overflow: hidden; }
+.abs { position: absolute; }
+h1 { position: absolute; left: 47px; top: 44px; font-size: 40px; font-weight: 700; letter-spacing: -0.5px; }
+.rule { position: absolute; left: 0; top: 104px; width: 110px; height: 3px;
+         background: linear-gradient(90deg, rgba(47,111,163,0.15), #2F6FA3); }
+.subtitle { position: absolute; left: 44px; top: 114px; font-size: 18px; color: #2F6FA3; font-weight: 500; }
+.card { position: absolute; border: 1.6px solid; border-radius: 8px; padding: 7px 10px; line-height: 1.3; }
+.card h3 { font-size: 12.5px; font-weight: 700; margin-bottom: 2px; }
+.card .l { font-size: 10.5px; color: #4A5160; }
+.pill { position: absolute; border: 1.6px solid; border-radius: 20px; padding: 3px 12px; font-size: 11px;
+         font-weight: 600; white-space: nowrap; background: #fff; }
+.lbl { position: absolute; font-size: 11px; color: #4A5160; white-space: nowrap; }
+.legend { position: absolute; left: 0; width: 1200px; display: flex; justify-content: center; gap: 34px; font-size: 11.5px; }
+.legend span { display: flex; align-items: center; gap: 6px; }
+.legend i { width: 13px; height: 13px; border-radius: 3px; border: 1.6px solid; display: inline-block; }
+.foot { position: absolute; left: 0; width: 1200px; text-align: center; font-size: 10.5px; color: #7A808C; }
+.metric { display: grid; grid-template-columns: auto 1fr; column-gap: 8px; font-size: 10.5px; color: #4A5160; margin-top: 4px; }
+.metric b { color: #1A1D24; font-weight: 700; text-align: right; }
+.tag { display: inline-block; font-size: 9.5px; font-weight: 700; letter-spacing: .4px; text-transform: uppercase;
+        padding: 1px 6px; border-radius: 4px; margin-left: 6px; vertical-align: 1px; }
+</style></head><body>
+<h1>Backup Appliance: Logical Architecture</h1><div class="rule"></div><div class="subtitle">Seven Layers, Four Tiers, One Rule: Never Make Things Worse</div>
+<svg class="abs" style="left:0;top:0" width="1200" height="675" viewBox="0 0 1200 675"><defs>
+ <pattern id="mesh" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(30)">
+   <path d="M0 0 L7 7 M7 0 L0 7" stroke="#7A6A50" stroke-width=".7"/></pattern>
+ <filter id="glow" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="3.2" result="b"/>
+   <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+ <filter id="shadow" x="-30%" y="-30%" width="160%" height="170%"><feDropShadow dx="0" dy="6" stdDeviation="6" flood-color="#2F3B52" flood-opacity=".18"/></filter>
+</defs></svg>
+<style>
+.layer { position: absolute; left: 36px; width: 920px; display: flex; gap: 8px; }
+.layer .name { flex: none; width: 112px; border-radius: 8px; background: #263043; color: #fff; font-weight: 700;
+               font-size: 13px; display: flex; align-items: center; padding: 0 12px; line-height: 1.15; }
+.layer .band { flex: 1; display: flex; gap: 7px; padding: 5px; border-radius: 9px; background: #F1F3F7; }
+.icard { flex: 1; display: flex; align-items: center; gap: 8px; border: 1.5px solid; border-radius: 7px;
+         padding: 4px 8px; background: #fff; min-width: 0; }
+.icard b { display: block; font-size: 11.5px; line-height: 1.15; }
+.icard span { display: block; font-size: 9.8px; color: #4A5160; line-height: 1.2; }
+.side { position: absolute; left: 976px; width: 196px; border-radius: 10px; background: #F1F3F7; padding: 8px; }
+.side h4 { text-align: center; font-size: 13.5px; margin: 2px 0 7px; }
+.side .icard { margin-bottom: 6px; }
+.up { position: absolute; left: 600px; width: 0; height: 0; border-left: 6px solid transparent;
+      border-right: 6px solid transparent; border-bottom: 8px solid #2F6FA3; }
+</style><div class="layer" style="top:150px;height:52px"><div class="name">Access</div><div class="band" style=""><div class="icard" style="border-color:#2F3B52;background:#FFFFFF;">
+<svg style="flex:none"
+  class="lucide lucide-app-window"
+  xmlns="http://www.w3.org/2000/svg"
+  width="18" height="18"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="#2F3B52"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <rect x="2" y="4" width="20" height="16" rx="2" />
+  <path d="M10 4v4" />
+  <path d="M2 8h20" />
+  <path d="M6 4v4" />
+</svg>
+<div><b>Backup Manager</b><span>port 8580: browse, restore</span></div></div><div class="icard" style="border-color:#2F3B52;background:#FFFFFF;">
+<svg style="flex:none"
+  class="lucide lucide-chart-line"
+  xmlns="http://www.w3.org/2000/svg"
+  width="18" height="18"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="#2F3B52"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <path d="M3 3v16a2 2 0 0 0 2 2h16" />
+  <path d="m19 9-5 5-4-4-3 3" />
+</svg>
+<div><b>Storage Insights</b><span>live I/O, capacity, space map</span></div></div><div class="icard" style="border-color:#2F3B52;background:#FFFFFF;">
+<svg style="flex:none"
+  class="lucide lucide-terminal"
+  xmlns="http://www.w3.org/2000/svg"
+  width="18" height="18"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="#2F3B52"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <polyline points="4 17 10 11 4 5" />
+  <line x1="12" x2="20" y1="19" y2="19" />
+</svg>
+<div><b>Command Line</b><span>backup.sh --check, recover.sh</span></div></div><div class="icard" style="border-color:#2F3B52;background:#FFFFFF;">
+<svg style="flex:none"
+  class="lucide lucide-lock"
+  xmlns="http://www.w3.org/2000/svg"
+  width="18" height="18"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="#2F3B52"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <rect width="18" height="11" x="3" y="11" rx="2" ry="2" />
+  <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+</svg>
+<div><b>Request Guard</b><span>localhost or token, host allowlist</span></div></div></div></div><div class="layer" style="top:213px;height:52px"><div class="name">Schedule</div><div class="band" style=""><div class="icard" style="border-color:#9AA0AC;background:#ECEEF1;">
+<svg style="flex:none"
+  class="lucide lucide-database"
+  xmlns="http://www.w3.org/2000/svg"
+  width="18" height="18"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="#2F3B52"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <ellipse cx="12" cy="5" rx="9" ry="3" />
+  <path d="M3 5V19A9 3 0 0 0 21 19V5" />
+  <path d="M3 12A9 3 0 0 0 21 12" />
+</svg>
+<div><b>Database Dumps</b><span>01:30, before the backup</span></div></div><div class="icard" style="border-color:#2F3B52;background:#FFFFFF;">
+<svg style="flex:none"
+  class="lucide lucide-calendar-clock"
+  xmlns="http://www.w3.org/2000/svg"
+  width="18" height="18"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="#2F3B52"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <path d="M21 7.5V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h3.5" />
+  <path d="M16 2v4" />
+  <path d="M8 2v4" />
+  <path d="M3 10h5" />
+  <path d="M17.5 17.5 16 16.3V14" />
+  <circle cx="16" cy="16" r="6" />
+</svg>
+<div><b>Nightly Snapshot</b><span>02:00, every tier</span></div></div><div class="icard" style="border-color:#B3592A;background:#FBEDE4;">
+<svg style="flex:none"
+  class="lucide lucide-cloud"
+  xmlns="http://www.w3.org/2000/svg"
+  width="18" height="18"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="#B3592A"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z" />
+</svg>
+<div><b>Copper Upload</b><span>hourly check, runs when due</span></div></div><div class="icard" style="border-color:#2F3B52;background:#FFFFFF;">
+<svg style="flex:none"
+  class="lucide lucide-list-checks"
+  xmlns="http://www.w3.org/2000/svg"
+  width="18" height="18"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="#2F3B52"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <path d="m3 17 2 2 4-4" />
+  <path d="m3 7 2 2 4-4" />
+  <path d="M13 6h8" />
+  <path d="M13 12h8" />
+  <path d="M13 18h8" />
+</svg>
+<div><b>DR Drill</b><span>monthly restore test</span></div></div></div></div><div class="up" style="top:203.5px;left:556px"></div><div class="layer" style="top:276px;height:52px"><div class="name">Engine</div><div class="band" style=""><div class="icard" style="border-color:#2F3B52;background:#FFFFFF;">
+<svg style="flex:none"
+  class="lucide lucide-copy"
+  xmlns="http://www.w3.org/2000/svg"
+  width="18" height="18"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="#2F3B52"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <rect width="14" height="14" x="8" y="8" rx="2" ry="2" />
+  <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
+</svg>
+<div><b>backup.sh</b><span>rsync --link-dest</span></div></div><div class="icard" style="border-color:#2F3B52;background:#FFFFFF;">
+<svg style="flex:none"
+  class="lucide lucide-layers"
+  xmlns="http://www.w3.org/2000/svg"
+  width="18" height="18"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="#2F3B52"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z" />
+  <path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65" />
+  <path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65" />
+</svg>
+<div><b>tiers.py</b><span>tiers, change maps</span></div></div><div class="icard" style="border-color:#2F3B52;background:#FFFFFF;">
+<svg style="flex:none"
+  class="lucide lucide-history"
+  xmlns="http://www.w3.org/2000/svg"
+  width="18" height="18"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="#2F3B52"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+  <path d="M3 3v5h5" />
+  <path d="M12 7v5l4 2" />
+</svg>
+<div><b>retention.py</b><span>space guard, 30 days</span></div></div><div class="icard" style="border-color:#B3592A;background:#FBEDE4;">
+<svg style="flex:none"
+  class="lucide lucide-key-round"
+  xmlns="http://www.w3.org/2000/svg"
+  width="18" height="18"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="#B3592A"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z" />
+  <circle cx="16.5" cy="7.5" r=".5" fill="currentColor" />
+</svg>
+<div><b>copper.sh</b><span>restic over rclone</span></div></div><div class="icard" style="border-color:#2F3B52;background:#FFFFFF;">
+<svg style="flex:none"
+  class="lucide lucide-bell"
+  xmlns="http://www.w3.org/2000/svg"
+  width="18" height="18"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="#2F3B52"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
+  <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
+</svg>
+<div><b>notify.py</b><span>email and webhook</span></div></div></div></div><div class="up" style="top:266.5px;left:556px"></div><div class="layer" style="top:339px;height:52px"><div class="name">Safety<br>Guarantees</div><div class="band" style=""><div class="icard" style="border-color:#2F3B52;background:#FFFFFF;">
+<svg style="flex:none"
+  class="lucide lucide-shield-check"
+  xmlns="http://www.w3.org/2000/svg"
+  width="18" height="18"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="#2F3B52"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" />
+  <path d="m9 12 2 2 4-4" />
+</svg>
+<div><b>Atomic Snapshots</b><span>hidden until complete</span></div></div><div class="icard" style="border-color:#2F3B52;background:#FFFFFF;">
+<svg style="flex:none"
+  class="lucide lucide-lock"
+  xmlns="http://www.w3.org/2000/svg"
+  width="18" height="18"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="#2F3B52"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <rect width="18" height="11" x="3" y="11" rx="2" ry="2" />
+  <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+</svg>
+<div><b>One Drive Lock</b><span>no overlapping jobs</span></div></div><div class="icard" style="border-color:#2F3B52;background:#FFFFFF;">
+<svg style="flex:none"
+  class="lucide lucide-undo-2"
+  xmlns="http://www.w3.org/2000/svg"
+  width="18" height="18"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="#2F3B52"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <path d="M9 14 4 9l5-5" />
+  <path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11" />
+</svg>
+<div><b>Safety Snapshot</b><span>before every restore</span></div></div><div class="icard" style="border-color:#2F3B52;background:#FFFFFF;">
+<svg style="flex:none"
+  class="lucide lucide-list-checks"
+  xmlns="http://www.w3.org/2000/svg"
+  width="18" height="18"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="#2F3B52"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <path d="m3 17 2 2 4-4" />
+  <path d="m3 7 2 2 4-4" />
+  <path d="M13 6h8" />
+  <path d="M13 12h8" />
+  <path d="M13 18h8" />
+</svg>
+<div><b>Config Validation</b><span>before every run</span></div></div><div class="icard" style="border-color:#2F3B52;background:#FFFFFF;">
+<svg style="flex:none"
+  class="lucide lucide-hard-drive"
+  xmlns="http://www.w3.org/2000/svg"
+  width="18" height="18"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="#2F3B52"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <line x1="22" x2="2" y1="12" y2="12" />
+  <path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z" />
+  <line x1="6" x2="6.01" y1="16" y2="16" />
+  <line x1="10" x2="10.01" y1="16" y2="16" />
+</svg>
+<div><b>Unplugged Drive</b><span>skipped, never emptied</span></div></div></div></div><div class="up" style="top:329.5px;left:556px"></div><div class="layer" style="top:402px;height:52px"><div class="name">On the<br>Backup Drive</div><div class="band" style=""><div class="icard" style="border-color:#7B8494;background:#F1F2F4;">
+<svg style="flex:none"
+  class="lucide lucide-folder-tree"
+  xmlns="http://www.w3.org/2000/svg"
+  width="18" height="18"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="#7B8494"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <path d="M20 10a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1h-2.5a1 1 0 0 1-.8-.4l-.9-1.2A1 1 0 0 0 15 3h-2a1 1 0 0 0-1 1v5a1 1 0 0 0 1 1Z" />
+  <path d="M20 21a1 1 0 0 0 1-1v-3a1 1 0 0 0-1-1h-2.9a1 1 0 0 1-.88-.55l-.42-.85a1 1 0 0 0-.92-.6H13a1 1 0 0 0-1 1v5a1 1 0 0 0 1 1Z" />
+  <path d="M3 5a2 2 0 0 0 2 2h3" />
+  <path d="M3 3v13a2 2 0 0 0 2 2h3" />
+</svg>
+<div><b>One Folder per Night</b><span>a complete, browsable copy</span></div></div><div class="icard" style="border-color:#7B8494;background:#F1F2F4;">
+<svg style="flex:none"
+  class="lucide lucide-link"
+  xmlns="http://www.w3.org/2000/svg"
+  width="18" height="18"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="#7B8494"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+  <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+</svg>
+<div><b>Hard Links</b><span>unchanged files cost no space</span></div></div><div class="icard" style="border-color:#7B8494;background:#F1F2F4;">
+<svg style="flex:none"
+  class="lucide lucide-file-text"
+  xmlns="http://www.w3.org/2000/svg"
+  width="18" height="18"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="#7B8494"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z" />
+  <path d="M14 2v4a2 2 0 0 0 2 2h4" />
+  <path d="M10 9H8" />
+  <path d="M16 13H8" />
+  <path d="M16 17H8" />
+</svg>
+<div><b>_system/</b><span>crontab, mounts, services</span></div></div><div class="icard" style="border-color:#7B8494;background:#F1F2F4;">
+<svg style="flex:none"
+  class="lucide lucide-archive"
+  xmlns="http://www.w3.org/2000/svg"
+  width="18" height="18"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="#7B8494"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <rect width="20" height="5" x="2" y="3" rx="1" />
+  <path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8" />
+  <path d="M10 12h4" />
+</svg>
+<div><b>recover.sh + Guide</b><span>at the top of the drive</span></div></div></div></div><div class="up" style="top:392.5px;left:556px"></div><div class="layer" style="top:465px;height:52px"><div class="name">Storage<br>Tiers</div><div class="band" style="background:linear-gradient(90deg,#EAF1FB,#FBF4DF 40%,#F1F2F4 70%,#FBEDE4);box-shadow:0 0 0 1.6px #2F6FA3 inset"><div class="icard" style="border-color:#3F6FB0;background:#EAF1FB;">
+<svg style="flex:none"
+  class="lucide lucide-cpu"
+  xmlns="http://www.w3.org/2000/svg"
+  width="18" height="18"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="#3F6FB0"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <rect width="16" height="16" x="4" y="4" rx="2" />
+  <rect width="6" height="6" x="9" y="9" rx="1" />
+  <path d="M15 2v2" />
+  <path d="M15 20v2" />
+  <path d="M2 15h2" />
+  <path d="M2 9h2" />
+  <path d="M20 15h2" />
+  <path d="M20 9h2" />
+  <path d="M9 2v2" />
+  <path d="M9 20v2" />
+</svg>
+<div><b>Platinum: Internal NVMe</b><span>live data · 13.2 GB/s read</span></div></div><div class="icard" style="border-color:#B8860B;background:#FBF4DF;">
+<svg style="flex:none"
+  class="lucide lucide-hard-drive"
+  xmlns="http://www.w3.org/2000/svg"
+  width="18" height="18"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="#B8860B"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <line x1="22" x2="2" y1="12" y2="12" />
+  <path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z" />
+  <line x1="6" x2="6.01" y1="16" y2="16" />
+  <line x1="10" x2="10.01" y1="16" y2="16" />
+</svg>
+<div><b>Gold: Micron X10 SSD</b><span>live data · 1.47 GB/s read</span></div></div><div class="icard" style="border-color:#7B8494;background:#F1F2F4;">
+<svg style="flex:none"
+  class="lucide lucide-server"
+  xmlns="http://www.w3.org/2000/svg"
+  width="18" height="18"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="#7B8494"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <rect width="20" height="8" x="2" y="2" rx="2" ry="2" />
+  <rect width="20" height="8" x="2" y="14" rx="2" ry="2" />
+  <line x1="6" x2="6.01" y1="6" y2="6" />
+  <line x1="6" x2="6.01" y1="18" y2="18" />
+</svg>
+<div><b>Silver: Seagate 8 TB HDD</b><span>30 nights · 198 MB/s read</span></div></div><div class="icard" style="border-color:#B3592A;background:#FBEDE4;">
+<svg style="flex:none"
+  class="lucide lucide-cloud"
+  xmlns="http://www.w3.org/2000/svg"
+  width="18" height="18"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="#B3592A"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z" />
+</svg>
+<div><b>Copper: Google Drive</b><span>encrypted offsite · designed</span></div></div></div></div><div class="up" style="top:455.5px;left:556px"></div><div class="layer" style="top:528px;height:52px"><div class="name">Runtime</div><div class="band" style=""><div class="icard" style="border-color:#9AA0AC;background:#ECEEF1;">
+<svg style="flex:none"
+  class="lucide lucide-cpu"
+  xmlns="http://www.w3.org/2000/svg"
+  width="18" height="18"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="#2F3B52"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <rect width="16" height="16" x="4" y="4" rx="2" />
+  <rect width="6" height="6" x="9" y="9" rx="1" />
+  <path d="M15 2v2" />
+  <path d="M15 20v2" />
+  <path d="M2 15h2" />
+  <path d="M2 9h2" />
+  <path d="M20 15h2" />
+  <path d="M20 9h2" />
+  <path d="M9 2v2" />
+  <path d="M9 20v2" />
+</svg>
+<div><b>NVIDIA DGX OS</b><span>Ubuntu 24.04, Arm64</span></div></div><div class="icard" style="border-color:#9AA0AC;background:#ECEEF1;">
+<svg style="flex:none"
+  class="lucide lucide-code"
+  xmlns="http://www.w3.org/2000/svg"
+  width="18" height="18"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="#2F3B52"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <polyline points="16 18 22 12 16 6" />
+  <polyline points="8 6 2 12 8 18" />
+</svg>
+<div><b>Python 3, FastAPI</b><span>no build step</span></div></div><div class="icard" style="border-color:#9AA0AC;background:#ECEEF1;">
+<svg style="flex:none"
+  class="lucide lucide-server"
+  xmlns="http://www.w3.org/2000/svg"
+  width="18" height="18"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="#2F3B52"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <rect width="20" height="8" x="2" y="2" rx="2" ry="2" />
+  <rect width="20" height="8" x="2" y="14" rx="2" ry="2" />
+  <line x1="6" x2="6.01" y1="6" y2="6" />
+  <line x1="6" x2="6.01" y1="18" y2="18" />
+</svg>
+<div><b>systemd + cron</b><span>user service, no root</span></div></div><div class="icard" style="border-color:#9AA0AC;background:#ECEEF1;">
+<svg style="flex:none"
+  class="lucide lucide-workflow"
+  xmlns="http://www.w3.org/2000/svg"
+  width="18" height="18"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="#2F3B52"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <rect width="8" height="8" x="3" y="3" rx="2" />
+  <path d="M7 11v4a2 2 0 0 0 2 2h4" />
+  <rect width="8" height="8" x="13" y="13" rx="2" />
+</svg>
+<div><b>rsync, restic, rclone</b><span>standard Linux tools</span></div></div></div></div><div class="up" style="top:518.5px;left:556px"></div><div class="side" style="top:150px;height:178px"><h4>Observe</h4><div class="icard" style="border-color:#2F3B52;background:#FFFFFF;">
+<svg style="flex:none"
+  class="lucide lucide-bell"
+  xmlns="http://www.w3.org/2000/svg"
+  width="18" height="18"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="#2F3B52"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
+  <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
+</svg>
+<div><b>Notifications</b><span>only when something fails</span></div></div><div class="icard" style="border-color:#2F3B52;background:#FFFFFF;">
+<svg style="flex:none"
+  class="lucide lucide-file-text"
+  xmlns="http://www.w3.org/2000/svg"
+  width="18" height="18"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="#2F3B52"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z" />
+  <path d="M14 2v4a2 2 0 0 0 2 2h4" />
+  <path d="M10 9H8" />
+  <path d="M16 13H8" />
+  <path d="M16 17H8" />
+</svg>
+<div><b>Logs and Change Maps</b><span>what changed, every night</span></div></div><div class="icard" style="border-color:#2F3B52;background:#FFFFFF;">
+<svg style="flex:none"
+  class="lucide lucide-list-checks"
+  xmlns="http://www.w3.org/2000/svg"
+  width="18" height="18"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="#2F3B52"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <path d="m3 17 2 2 4-4" />
+  <path d="m3 7 2 2 4-4" />
+  <path d="M13 6h8" />
+  <path d="M13 12h8" />
+  <path d="M13 18h8" />
+</svg>
+<div><b>DR Drill Report</b><span>restorable, not just present</span></div></div></div><div class="side" style="top:339px;height:241px"><h4>Recover</h4><div class="icard" style="border-color:#2F3B52;background:#FFFFFF;">
+<svg style="flex:none"
+  class="lucide lucide-search"
+  xmlns="http://www.w3.org/2000/svg"
+  width="18" height="18"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="#2F3B52"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <circle cx="11" cy="11" r="8" />
+  <path d="m21 21-4.3-4.3" />
+</svg>
+<div><b>Browse and Download</b><span>any file, any night</span></div></div><div class="icard" style="border-color:#2F3B52;background:#FFFFFF;">
+<svg style="flex:none"
+  class="lucide lucide-undo-2"
+  xmlns="http://www.w3.org/2000/svg"
+  width="18" height="18"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="#2F3B52"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <path d="M9 14 4 9l5-5" />
+  <path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11" />
+</svg>
+<div><b>Restore</b><span>whole tier or chosen files</span></div></div><div class="icard" style="border-color:#2F3B52;background:#FFFFFF;">
+<svg style="flex:none"
+  class="lucide lucide-server"
+  xmlns="http://www.w3.org/2000/svg"
+  width="18" height="18"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="#2F3B52"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <rect width="20" height="8" x="2" y="2" rx="2" ry="2" />
+  <rect width="20" height="8" x="2" y="14" rx="2" ry="2" />
+  <line x1="6" x2="6.01" y1="6" y2="6" />
+  <line x1="6" x2="6.01" y1="18" y2="18" />
+</svg>
+<div><b>New DGX Spark</b><span>recover.sh, from the drive</span></div></div><div class="icard" style="border-color:#B3592A;background:#FBEDE4;">
+<svg style="flex:none"
+  class="lucide lucide-key-round"
+  xmlns="http://www.w3.org/2000/svg"
+  width="18" height="18"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="#B3592A"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z" />
+  <circle cx="16.5" cy="7.5" r=".5" fill="currentColor" />
+</svg>
+<div><b>From Copper</b><span>restic + the Copper password</span></div></div></div><div class="legend" style="top:595px"><span><i style="border-color:#3F6FB0;background:#EAF1FB"></i>Platinum</span><span><i style="border-color:#B8860B;background:#FBF4DF"></i>Gold</span><span><i style="border-color:#7B8494;background:#F1F2F4"></i>Silver</span><span><i style="border-color:#B3592A;background:#FBEDE4"></i>Copper</span><span><i style="border-color:#2F3B52;background:#FFFFFF"></i>Backup Appliance (Open Source)</span><span><i style="border-color:#9AA0AC;background:#ECEEF1"></i>Other</span></div><div class="foot" style="top:619px">Read speeds: fio, Dec 13, 2026, mean of 5 rounds. Copper is designed, not yet connected. The appliance is open source (Apache-2.0).</div></body></html>

@@ -29,6 +29,11 @@
   <img src="docs/images/portal-browse.png" alt="Browsing a snapshot; a link into another drive opens that drive's copy in the same backup" width="49%">
 </p>
 
+<p align="center">
+  <img src="docs/diagrams/3%20-%20Backup%20Appliance%20-%20Physical%20and%20Logical%20Architecture.png" alt="Physical and logical architecture: live data on Platinum and Gold, nightly snapshots to Silver, an encrypted offsite copy to Copper, and measured performance per tier" width="100%">
+</p>
+<p align="center"><sub>More diagrams: <a href="docs/diagrams/1%20-%20Backup%20Appliance%20-%20Physical%20Architecture.png">physical</a> · <a href="docs/diagrams/2%20-%20Backup%20Appliance%20-%20Logical%20Architecture.png">logical</a> · sources in <a href="docs/diagrams/src">docs/diagrams/src</a></sub></p>
+
 ## What You Get
 
 | | |
@@ -36,6 +41,7 @@
 | `backup.sh` | One snapshot of every configured drive ("tier"), hard-linked against the last one; skips unplugged drives instead of backing up an empty folder; records what a new machine needs (crontab, mounts, services, Docker projects) |
 | **Portal** (`app.py`) | Web UI on port 8580: live progress, snapshot browser with downloads, search across all backups, diff between nights, per-night change maps, restore (whole tier or selected files), pin, notes, schedule, notifications |
 | **Storage Insights** (`/insights`) | Live I/O per drive, capacity history and fill projections, space map, backup calendar, retention timeline |
+| **Physical and Logical** (`/architecture`) | The architecture diagrams, each tier's hardware with live capacity and measured speed, and the software layers |
 | `retention.py` | Age policy (simple or daily/weekly/monthly), plus a free-space guard that never deletes the newest, `latest` or pinned backups |
 | `copper.sh` | Encrypted offsite copy to Google Drive with restic + rclone, under the provider's daily upload cap |
 | `recover.sh` | Guided restore onto a new machine: checks, previews, then copies. Asks before replacing anything |
