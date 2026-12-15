@@ -193,13 +193,13 @@ function renderLive() {
   const el = $('live'), W = el.clientWidth || 900, PH = 92, gap = 14, L = 76, R = 112;
   const long = S.win > 1800, h = S.hist, step = long && h ? h.step : 2;
   $('live-sub').textContent = long
-    ? `Read above the line, write below, as ${step / 60}-minute averages; the thin line is the busiest 2 seconds in each. Kept for 7 days.` +
+    ? `Read above the line, write below, as ${step >= 3600 ? step / 3600 + '-hour' : step / 60 + '-minute'} averages; the thin line is the busiest 2 seconds in each. Kept for 30 days.` +
       (h && h.first && h.first > Date.now() / 1000 - S.win + step ? ` History starts ${fmtDate(h.first * 1000)}, ${fmtTime(h.first * 1000)}.` : '')
     : 'Read above the line, write below, sampled every 2 seconds. Each tier has its own scale, shown on the right; hover to compare all three at one moment.';
   const src = long ? (h && h.win === S.win ? h.points : []) : S.live;
   const tiers = TIER_ORDER.filter((n) => src.some((p) => p[n]));
   if (!tiers.length) {
-    el.innerHTML = `<div class="empty">${long ? (h && h.win === S.win ? 'No history yet. The 1-day and 1-week views fill in as the portal runs.' : 'Loading history…') : 'Collecting samples…'}</div>`;
+    el.innerHTML = `<div class="empty">${long ? (h && h.win === S.win ? 'No history yet. The day, week and month views fill in as the portal runs.' : 'Loading history…') : 'Collecting samples…'}</div>`;
     return;
   }
   // history buckets are stamped with their start; plot them at their middle
@@ -244,11 +244,11 @@ function renderLive() {
       <text x="${W - R + 8}" y="${mid + 18}" class="val" opacity=".75">${lv ? fmtRate(lv.w) : ''}</text>
       <text x="${W - R + 8}" y="${top + PH - 3}">↓ write ${fmtRate(max)}</text></g>`;
   });
-  const minGap = long ? 96 : 80, steps = [15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400];
-  const ticks = steps.find((st) => st / S.win * iw >= minGap) || 86400;
+  const minGap = long ? 96 : 80, steps = [15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400, 172800, 345600, 604800];
+  const ticks = steps.find((st) => st / S.win * iw >= minGap) || 604800;
   const off = new Date().getTimezoneOffset() * 60;   // align hour and day ticks to local time
   const tickLbl = (t) => S.win > 86400
-    ? (ticks >= 86400 ? fmtDate(t * 1000, { weekday: 'short', month: 'short', day: 'numeric' }) : `${fmtDate(t * 1000, { weekday: 'short' })} ${fmtTime(t * 1000)}`)
+    ? (ticks > 86400 ? fmtDate(t * 1000) : ticks === 86400 ? fmtDate(t * 1000, { weekday: 'short', month: 'short', day: 'numeric' }) : `${fmtDate(t * 1000, { weekday: 'short' })} ${fmtTime(t * 1000)}`)
     : fmtTime(t * 1000);
   for (let t = Math.ceil((t0 - off) / ticks) * ticks + off; t <= now; t += ticks) {
     svg += `<text x="${x(t)}" y="${H - 4}" text-anchor="middle">${tickLbl(t)}</text>`;

@@ -184,12 +184,15 @@ def test_io_minutes_average_and_keep_peaks(portal, monkeypatch, tmp_path):
     import insights
     monkeypatch.setattr(insights, "IO_FILE", tmp_path / "io.jsonl")
     insights._io.clear()
+    insights._io_trimmed["at"] = 0          # first write rewrites (trims) the file
+
     s = lambda t, r: {"t": t, "gold": {"r": r, "w": 0, "ri": 1, "wi": 0, "u": 10}}   # noqa: E731
     acc = None
-    for t, r in ((120.0, 10), (122.0, 30), (178.0, 20), (180.0, 99)):  # minute 120 ends at 180
-        acc = insights._io_add(acc, s(t, r))
+    base = int(time.time() // 300 * 300) - 600
+    for t, r in ((0, 10), (2, 30), (298, 20), (300, 99)):           # the first row ends at +300
+        acc = insights._io_add(acc, s(base + t, r))
     row = insights._io[-1]
-    assert row["t"] == 120 and row["gold"]["r"] == 20 and row["gold"]["pr"] == 30
+    assert row["t"] == base and row["gold"]["r"] == 20 and row["gold"]["pr"] == 30
     assert json.loads((tmp_path / "io.jsonl").read_text())["gold"]["pr"] == 30
     rows = [{"t": t, "gold": {"r": r, "w": 0, "ri": 0, "wi": 0, "u": 0, "pr": r * 2, "pw": 0}}
             for t, r in ((0, 1), (60, 3), (300, 5))]
@@ -202,9 +205,11 @@ def test_io_history_endpoint(portal):
     import insights
     _, c = portal
     insights._io.clear()
+    insights._io_trimmed["at"] = time.time()
     now = time.time()
     insights._io.extend({"t": int(now - a), "gold": {"r": 1, "w": 2, "ri": 0, "wi": 0, "u": 5, "pr": 4, "pw": 8}}
                         for a in (90000, 3000, 120))
     d = c.get("/api/insights/io-history?window=86400").json()
     assert d["step"] == 300 and len(d["points"]) == 2     # the 25-hour-old minute is outside the day
     assert c.get("/api/insights/io-history?window=604800").json()["step"] == 1800
+    assert c.get("/api/insights/io-history?window=99999999").json()["step"] == 7200   # capped at a month

@@ -29,7 +29,7 @@
 
   <section class="card">
     <h2>Live I/O
-      <span class="ctrl" id="win-ctrl"><button data-w="120">2 min</button><button data-w="600" class="on">10 min</button><button data-w="1800">30 min</button><button data-w="86400">1 day</button><button data-w="604800">1 week</button></span>
+      <span class="ctrl" id="win-ctrl"><button data-w="120">2 min</button><button data-w="600" class="on">10 min</button><button data-w="1800">30 min</button><button data-w="86400">1 day</button><button data-w="604800">1 week</button><button data-w="2592000">1 month</button></span>
     </h2>
     <p class="sub" id="live-sub">Read above the line, write below, sampled every 2 seconds. Each tier has its own scale, shown on the right; hover to compare all three at one moment.</p>
     <div class="chartwrap" id="live"></div>
@@ -73,7 +73,7 @@
 </main>
 <footer>
   Sizes are decimal (1 TB = 10<sup>12</sup> bytes), as drive makers quote them. Measured maximums, when shown, come from a local fio benchmark (sequential 1 MiB, 16 requests in flight).
-  Live data stays in memory for 30 minutes; one-minute I/O averages are kept for 7 days; capacity history is kept for 180 days.
+  Live data stays in memory for 30 minutes; 5-minute I/O averages are kept for 30 days; capacity history is kept for 180 days.
 </footer>
 <div class="tip" id="tip"></div>
 

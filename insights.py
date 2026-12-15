@@ -3,8 +3,8 @@
 Three background samplers, all cheap and all started once with the app:
 
   live     every 2 s, /proc/diskstats for each tier's disk -> MB/s, IOPS, busy %.
-           Kept in memory for 30 minutes. Each minute is also averaged (with its peak
-           2-second sample) into .insights_io.jsonl, kept 7 days, for the 1-day and 1-week views.
+           Kept in memory for 30 minutes. Every 5 minutes is also averaged (with its peak
+           2-second sample) into .insights_io.jsonl, kept 30 days, for the day/week/month views.
   usage    every hour, used/total for Platinum, Gold and Silver -> .insights_usage.json
            (next to app.py, so it survives the Silver drive being unplugged). 180 days.
   space    every 12 hours (or on demand), `du` of Platinum and Gold three levels deep at
@@ -32,8 +32,8 @@ BENCH_DIR = HERE / "bench" / "page" / "data"
 
 LIVE_INTERVAL = 2.0
 LIVE_POINTS = 900            # 30 minutes
-IO_STEP = 60                 # one-minute averages on disk
-IO_KEEP = 7 * 86400
+IO_STEP = 300                # 5-minute averages on disk
+IO_KEEP = 30 * 86400         # at most one month of I/O history
 IO_FIELDS = ("r", "w", "ri", "wi", "u")
 USAGE_EVERY = 3600
 USAGE_KEEP_DAYS = 180
@@ -43,8 +43,9 @@ SECTOR = 512
 
 _live = deque(maxlen=LIVE_POINTS)
 _live_lock = threading.Lock()
-_io = deque(maxlen=IO_KEEP // IO_STEP + 60)   # one-minute rows, newest last
+_io = deque(maxlen=IO_KEEP // IO_STEP)   # 5-minute rows, newest last; older ones fall off
 _io_lock = threading.Lock()
+_io_trimmed = {"at": 0.0}
 _started = False
 _scan_lock = threading.Lock()
 _scan_state = {"running": False, "started_at": None, "error": None}
@@ -121,7 +122,7 @@ def _read_temps():
 
 # ---------------------------------------------------------------- samplers
 def _io_add(acc: dict | None, point: dict) -> dict:
-    """Fold one 2-second sample into the current minute; write the minute out when it ends."""
+    """Fold one 2-second sample into the current 5-minute row; write the row out when it ends."""
     m = int(point["t"] // IO_STEP * IO_STEP)
     if acc and acc["t"] != m:
         _io_flush(acc)
@@ -146,14 +147,27 @@ def _io_flush(acc: dict):
     with _io_lock:
         _io.append(row)
     try:
-        with open(IO_FILE, "a") as f:
-            f.write(json.dumps(row) + "\n")
+        if time.time() - _io_trimmed["at"] > 86400:
+            _io_rewrite()                      # once a day: drop rows past 30 days from the file
+        else:
+            with open(IO_FILE, "a") as f:
+                f.write(json.dumps(row) + "\n")
     except OSError:
         pass
 
 
+def _io_rewrite():
+    cutoff = time.time() - IO_KEEP
+    with _io_lock:
+        rows = [r for r in _io if r.get("t", 0) >= cutoff]
+    tmp = IO_FILE.with_suffix(".tmp")
+    tmp.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    tmp.replace(IO_FILE)
+    _io_trimmed["at"] = time.time()
+
+
 def _io_load():
-    """Read the saved minutes back in at start-up and rewrite the file without rows past 7 days."""
+    """Read the saved rows back in at start-up and rewrite the file without rows past 30 days."""
     cutoff = time.time() - IO_KEEP
     rows = []
     try:
@@ -170,15 +184,13 @@ def _io_load():
     with _io_lock:
         _io.extend(rows)
     try:
-        tmp = IO_FILE.with_suffix(".tmp")
-        tmp.write_text("".join(json.dumps(r) + "\n" for r in rows))
-        tmp.replace(IO_FILE)
+        _io_rewrite()
     except OSError:
         pass
 
 
 def io_buckets(rows: list[dict], t0: float, step: int) -> list[dict]:
-    """Average one-minute rows into step-second buckets; peaks stay peaks. Bucket t = its start."""
+    """Average saved rows into step-second buckets; peaks stay peaks. Bucket t = its start."""
     out, cur = [], None
     for r in rows:
         if r["t"] < t0:
@@ -458,9 +470,9 @@ def live(since: float = 0, window: int = 600):
 
 @router.get("/api/insights/io-history")
 def io_history(window: int = 86400):
-    """Averaged I/O for the 1-day (5-minute buckets) and 1-week (30-minute buckets) views."""
+    """Averaged I/O: 1 day in 5-minute buckets, 1 week in 30-minute, 1 month in 2-hour."""
     window = max(3600, min(IO_KEEP, window))
-    step = 300 if window <= 86400 else 1800
+    step = 300 if window <= 86400 else 1800 if window <= 7 * 86400 else 7200
     now = time.time()
     t0 = (now - window) // step * step
     with _io_lock:
