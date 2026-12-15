@@ -1,6 +1,6 @@
 [project]
 name = "backup-appliance"
-version = "1.2.0"
+version = "1.3.0"
 description = "Tiered rsync snapshot backups with a web portal, encrypted offsite copies and guided recovery, built for the NVIDIA DGX Spark"
 requires-python = ">=3.10"
 license = "Apache-2.0"
